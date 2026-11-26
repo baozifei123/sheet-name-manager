@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    font-family:
+      "Segoe UI",
+      "Microsoft YaHei UI",
+      -apple-system,
+      BlinkMacSystemFont,
+      "PingFang SC",
+      sans-serif;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family:
+      "Cascadia Mono",
+      "JetBrains Mono",
+      Consolas,
+      "SFMono-Regular",
+      monospace;
+  }
+}
+
+/* Custom subtle scrollbars for desktop feel */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}

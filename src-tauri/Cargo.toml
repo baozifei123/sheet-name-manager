@@ -1,0 +1,30 @@
+[package]
+name = "sheet-name-manager"
+version = "1.3.0"
+description = "表格名称管理器 — Excel / WPS 离线无损 + 实时联动名称管理器"
+authors = ["Sheet Name Manager"]
+edition = "2021"
+
+[lib]
+name = "sheet_name_manager_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+walkdir = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_Variant",
+] }

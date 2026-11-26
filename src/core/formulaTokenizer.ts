@@ -1,0 +1,573 @@
+import { isCellReferenceLike } from './nameValidation';
+import { applyTextReplacements, type TextReplacement } from './xml';
+
+export type TokenType =
+  | 'string'
+  | 'quotedSheet'
+  | 'error'
+  | 'bracket'
+  | 'number'
+  | 'identifier'
+  | 'operator'
+  | 'whitespace'
+  | 'other';
+
+export interface FormulaToken {
+  type: TokenType;
+  value: string;
+  start: number;
+  end: number;
+}
+
+const EXCEL_ERRORS = [
+  '#DIV/0!',
+  '#VALUE!',
+  '#NAME?',
+  '#NUM!',
+  '#REF!',
+  '#NULL!',
+  '#N/A',
+  '#SPILL!',
+  '#CALC!',
+  '#GETTING_DATA',
+  '#FIELD!',
+  '#CONNECT!',
+  '#BLOCKED!',
+  '#UNKNOWN!',
+];
+
+const IDENT_START = /[\p{L}_\\$]/u;
+const IDENT_CONT = /[\p{L}\p{N}_.$?\\]/u;
+
+/**
+ * Tokenize an Excel formula string while preserving exact character offsets.
+ * Handles double-quoted strings, single-quoted sheet names, error literals,
+ * bracketed external/structured refs, numbers, identifiers, and operators.
+ */
+export function tokenizeExcelFormula(formula: string): FormulaToken[] {
+  const tokens: FormulaToken[] = [];
+  const len = formula.length;
+  let i = 0;
+
+  while (i < len) {
+    const ch = formula[i];
+
+    // 1. Whitespace
+    if (/\s/.test(ch)) {
+      const start = i;
+      while (i < len && /\s/.test(formula[i])) i++;
+      tokens.push({ type: 'whitespace', value: formula.slice(start, i), start, end: i });
+      continue;
+    }
+
+    // 2. String literal "..." with "" escape
+    if (ch === '"') {
+      const start = i;
+      i++;
+      while (i < len) {
+        if (formula[i] === '"') {
+          if (formula[i + 1] === '"') {
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        i++;
+      }
+      tokens.push({ type: 'string', value: formula.slice(start, i), start, end: i });
+      continue;
+    }
+
+    // 3. Single-quoted sheet/workbook prefix '...' with '' escape
+    if (ch === "'") {
+      const start = i;
+      i++;
+      while (i < len) {
+        if (formula[i] === "'") {
+          if (formula[i + 1] === "'") {
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        i++;
+      }
+      tokens.push({ type: 'quotedSheet', value: formula.slice(start, i), start, end: i });
+      continue;
+    }
+
+    // 4. Error literal (#REF!, #NAME?, #N/A, etc.)
+    if (ch === '#') {
+      const upperRest = formula.slice(i, i + 16).toUpperCase();
+      const matchedErr = EXCEL_ERRORS.find((e) => upperRest.startsWith(e));
+      if (matchedErr) {
+        const start = i;
+        i += matchedErr.length;
+        tokens.push({ type: 'error', value: formula.slice(start, i), start, end: i });
+        continue;
+      }
+    }
+
+    // 5. Bracket block [...] (external workbook index [1] or structured table ref [@Col] / [[#Headers],[Col]])
+    if (ch === '[') {
+      const start = i;
+      let depth = 0;
+      while (i < len) {
+        if (formula[i] === '[') depth++;
+        else if (formula[i] === ']') {
+          depth--;
+          if (depth === 0) {
+            i++;
+            break;
+          }
+        }
+        i++;
+      }
+      tokens.push({ type: 'bracket', value: formula.slice(start, i), start, end: i });
+      continue;
+    }
+
+    // 6. Number literal (digits, optional decimal, optional scientific notation)
+    if (/\d/.test(ch) || (ch === '.' && i + 1 < len && /\d/.test(formula[i + 1]))) {
+      const start = i;
+      while (i < len && /\d/.test(formula[i])) i++;
+      if (i < len && formula[i] === '.') {
+        i++;
+        while (i < len && /\d/.test(formula[i])) i++;
+      }
+      if (i < len && (formula[i] === 'e' || formula[i] === 'E')) {
+        const expStart = i;
+        i++;
+        if (i < len && (formula[i] === '+' || formula[i] === '-')) i++;
+        if (i < len && /\d/.test(formula[i])) {
+          while (i < len && /\d/.test(formula[i])) i++;
+        } else {
+          i = expStart;
+        }
+      }
+      tokens.push({ type: 'number', value: formula.slice(start, i), start, end: i });
+      continue;
+    }
+
+    // 7. Identifier (defined name, function name, sheet name, cell reference)
+    if (IDENT_START.test(ch)) {
+      const start = i;
+      i++;
+      while (i < len && IDENT_CONT.test(formula[i])) i++;
+      tokens.push({ type: 'identifier', value: formula.slice(start, i), start, end: i });
+      continue;
+    }
+
+    // 8. Operators & punctuation
+    if ('+-*/^&=<>(),:;!%@{}~'.includes(ch)) {
+      tokens.push({ type: 'operator', value: ch, start: i, end: i + 1 });
+      i++;
+      continue;
+    }
+
+    // 9. Fallback single char
+    tokens.push({ type: 'other', value: ch, start: i, end: i + 1 });
+    i++;
+  }
+
+  return tokens;
+}
+
+/**
+ * Extract all Excel error literals (e.g. #REF!, #NAME?) outside strings and quoted sheet names.
+ */
+export function extractErrorTokens(formula: string): string[] {
+  const tokens = tokenizeExcelFormula(formula);
+  const found = new Set<string>();
+  for (const t of tokens) {
+    if (t.type === 'error') {
+      found.add(t.value.toUpperCase());
+    }
+  }
+  return Array.from(found);
+}
+
+/**
+ * Extract external workbook references from a formula.
+ * Detects:
+ * - Numeric external link indices like [1]Sheet1!A1 or '[1]Sheet 1'!A1
+ * - Direct file references like [Budget.xlsx]Sheet1!A1 or 'C:\path\[Budget.xlsx]Sheet1'!A1
+ */
+export function extractExternalRefs(formula: string): {
+  indices: number[];
+  rawRefs: string[];
+} {
+  const tokens = tokenizeExcelFormula(formula);
+  const indices = new Set<number>();
+  const rawRefs = new Set<string>();
+
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type === 'quotedSheet') {
+      // Quoted sheet name may contain [1] or [book.xlsx] before the sheet name
+      const inner = t.value.slice(1, -1).replace(/''/g, "'");
+      const m = /\[([^\]]+)\]/.exec(inner);
+      if (m) {
+        const ref = m[1];
+        rawRefs.add(`[${ref}]`);
+        if (/^\d+$/.test(ref)) {
+          indices.add(Number.parseInt(ref, 10));
+        }
+      }
+    } else if (t.type === 'bracket') {
+      // Distinguish external book [1]Sheet! or [Book.xlsx]Sheet! from Table1[Col]
+      const prevNonWs = findPrevNonWs(tokens, i);
+      const isStructuredRef =
+        prevNonWs &&
+        (prevNonWs.type === 'identifier' || prevNonWs.type === 'bracket');
+      if (!isStructuredRef) {
+        const inner = t.value.slice(1, -1);
+        if (/^\d+$/.test(inner)) {
+          indices.add(Number.parseInt(inner, 10));
+          rawRefs.add(`[${inner}]`);
+        } else if (/\.(xlsx|xlsm|xls|xlsb|xltx|xltm|csv)$/i.test(inner) || inner.includes('\\') || inner.includes('/')) {
+          rawRefs.add(`[${inner}]`);
+        }
+      }
+    }
+  }
+
+  return {
+    indices: Array.from(indices).sort((a, b) => a - b),
+    rawRefs: Array.from(rawRefs),
+  };
+}
+
+function findPrevNonWs(tokens: FormulaToken[], idx: number): FormulaToken | undefined {
+  for (let i = idx - 1; i >= 0; i--) {
+    if (tokens[i].type !== 'whitespace') return tokens[i];
+  }
+  return undefined;
+}
+
+function findNextNonWs(tokens: FormulaToken[], idx: number): FormulaToken | undefined {
+  for (let i = idx + 1; i < tokens.length; i++) {
+    if (tokens[i].type !== 'whitespace') return tokens[i];
+  }
+  return undefined;
+}
+
+export interface ResolvableNameTarget {
+  id: string;
+  name: string;
+  localSheetId: number | null;
+}
+
+export interface FormulaNameHit {
+  targetId: string;
+  start: number;
+  end: number;
+  matchedText: string;
+  /** If preceded by a local sheet qualifier like 'Sheet2'!, start offset of the qualifier token */
+  qualifierStart?: number;
+  /** Sheet index of the qualifier if present */
+  qualifierSheetIndex?: number;
+}
+
+/**
+ * Unquote a sheet token like "'My ''Sheet'''" -> "My 'Sheet'"
+ */
+function parseSheetQualifier(token: FormulaToken): { sheetName: string; isExternal: boolean } | null {
+  if (token.type === 'quotedSheet') {
+    const inner = token.value.slice(1, -1).replace(/''/g, "'");
+    if (/\[[^\]]+\]/.test(inner)) {
+      return { sheetName: inner, isExternal: true };
+    }
+    return { sheetName: inner, isExternal: false };
+  }
+  if (token.type === 'identifier') {
+    return { sheetName: token.value, isExternal: false };
+  }
+  return null;
+}
+
+/**
+ * Locate all defined name usages in an Excel formula, respecting:
+ * - String literals & quoted sheet names (never matched)
+ * - Sheet qualification: Sheet2!LocalName matches Sheet2's local name only
+ * - External workbook qualification: [1]Sheet1!SomeName is NOT a local defined name
+ * - Scope shadowing: unqualified name in Sheet1 binds Sheet1's local name before Workbook global name
+ * - Cell addresses (A1, $B$5) and structured table refs (Table1[Col]) are skipped
+ * - LAMBDA named functions (MyFunc(...)) ARE matched if present in defined names
+ */
+export function findDefinedNamesInFormula(
+  formula: string,
+  targets: ResolvableNameTarget[],
+  sheetNameToIndex: Map<string, number>,
+  currentSheetIndex: number | null,
+): FormulaNameHit[] {
+  if (!formula || targets.length === 0) return [];
+
+  // Index targets by lowercase name
+  const byLowerName = new Map<string, ResolvableNameTarget[]>();
+  for (const t of targets) {
+    const key = t.name.toLowerCase();
+    const list = byLowerName.get(key);
+    if (list) list.push(t);
+    else byLowerName.set(key, [t]);
+  }
+
+  const tokens = tokenizeExcelFormula(formula);
+  const hits: FormulaNameHit[] = [];
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok.type !== 'identifier') continue;
+
+    // Skip cell references with '$' (defined names cannot contain '$')
+    if (tok.value.includes('$')) continue;
+
+    // Skip sheet name prefixes before '!' (e.g. Sheet1 in Sheet1!A1)
+    const next = findNextNonWs(tokens, i);
+    if (next && next.type === 'operator' && next.value === '!') {
+      continue;
+    }
+
+    // Skip structured table name right before '[' (e.g. Table1[Col])
+    if (next && next.type === 'bracket') {
+      continue;
+    }
+
+    // Handle _xlfn. prefix for LAMBDA/modern named functions
+    let lookupName = tok.value;
+    let matchStart = tok.start;
+    if (lookupName.toLowerCase().startsWith('_xlfn.')) {
+      lookupName = lookupName.slice(6);
+      matchStart = tok.start + 6;
+    }
+
+    const candidates = byLowerName.get(lookupName.toLowerCase());
+    if (!candidates || candidates.length === 0) continue;
+
+    // Double check it's not a plain cell address (defined names can't be cell addresses anyway,
+    // except legacy edge cases)
+    if (isCellReferenceLike(lookupName)) continue;
+
+    // Check if preceded by '!' (qualified reference like Sheet2!TaxRate or [1]Sheet1!TaxRate)
+    const prev = findPrevNonWs(tokens, i);
+    if (prev && prev.type === 'operator' && prev.value === '!') {
+      const prevIdx = tokens.indexOf(prev);
+      const qualTok = findPrevNonWs(tokens, prevIdx);
+      if (!qualTok) continue;
+
+      // Check if there is a bracket token right before an unquoted sheet name: [1]Sheet1!Name
+      const qualIdx = tokens.indexOf(qualTok);
+      const beforeQual = findPrevNonWs(tokens, qualIdx);
+      if (beforeQual && beforeQual.type === 'bracket') {
+        // External workbook reference — do not treat as local defined name
+        continue;
+      }
+
+      const parsed = parseSheetQualifier(qualTok);
+      if (!parsed || parsed.isExternal) continue;
+
+      const qualifiedSheetIdx = sheetNameToIndex.get(parsed.sheetName.toLowerCase());
+      if (qualifiedSheetIdx === undefined) continue;
+
+      // Look for local name on that specific sheet first, then fallback to workbook-global
+      const localMatch = candidates.find((c) => c.localSheetId === qualifiedSheetIdx);
+      const matched = localMatch ?? candidates.find((c) => c.localSheetId === null);
+      if (matched) {
+        hits.push({
+          targetId: matched.id,
+          start: matchStart,
+          end: tok.end,
+          matchedText: formula.slice(matchStart, tok.end),
+          qualifierStart: qualTok.start,
+          qualifierSheetIndex: qualifiedSheetIdx,
+        });
+      }
+      continue;
+    }
+
+    // Unqualified identifier: check current sheet local scope first (shadowing), then workbook scope
+    let matched: ResolvableNameTarget | undefined;
+    if (currentSheetIndex !== null) {
+      matched = candidates.find((c) => c.localSheetId === currentSheetIndex);
+    }
+    if (!matched) {
+      matched = candidates.find((c) => c.localSheetId === null);
+    }
+
+    if (matched) {
+      hits.push({
+        targetId: matched.id,
+        start: matchStart,
+        end: tok.end,
+        matchedText: formula.slice(matchStart, tok.end),
+      });
+    }
+  }
+
+  return hits;
+}
+
+export interface NameRewriteSpec {
+  newName: string;
+  /** Present whenever scope changed (null = widened to Workbook, number = narrowed/moved to Sheet) */
+  scopeChanged?: boolean;
+  oldLocalSheetId?: number | null;
+  newLocalSheetId?: number | null;
+}
+
+export function formatExcelSheetPrefix(sheetName: string): string {
+  const needsQuote =
+    !sheetName ||
+    !/^[\p{L}_][\p{L}\p{N}_]*$/u.test(sheetName) ||
+    isCellReferenceLike(sheetName);
+  return needsQuote ? `'${sheetName.replace(/'/g, "''")}'` : sheetName;
+}
+
+/**
+ * Rewrite defined name occurrences in a formula according to a targetId -> newName (or scope change) map.
+ * Properly handles all three scope transitions:
+ * 1. Workbook -> Sheet: adds 'TargetSheet'! prefix for unqualified refs on other sheets
+ * 2. Sheet -> Workbook: strips redundant/invalid 'OldSheet'! prefix
+ * 3. SheetA -> SheetB: replaces 'SheetA'! with 'SheetB'! (or strips inside SheetB, adds inside SheetA)
+ */
+export function rewriteFormulaDefinedNames(
+  formula: string,
+  targets: ResolvableNameTarget[],
+  renameById: Map<string, string | NameRewriteSpec>,
+  sheetNameToIndex: Map<string, number>,
+  currentSheetIndex: number | null,
+  sheetIndexToName?: Map<number, string>,
+): { formula: string; count: number } {
+  if (!formula || renameById.size === 0) {
+    return { formula, count: 0 };
+  }
+
+  const hits = findDefinedNamesInFormula(formula, targets, sheetNameToIndex, currentSheetIndex);
+  const replacements: TextReplacement[] = [];
+
+  for (const hit of hits) {
+    const rawSpec = renameById.get(hit.targetId);
+    if (!rawSpec) continue;
+    const spec: NameRewriteSpec =
+      typeof rawSpec === 'string' ? { newName: rawSpec } : rawSpec;
+
+    const hasQualifier = hit.qualifierStart !== undefined;
+
+    if (spec.scopeChanged && sheetIndexToName) {
+      const nextScope = spec.newLocalSheetId ?? null;
+      let replaceStart = hasQualifier ? hit.qualifierStart! : hit.start;
+      let replacement: string;
+
+      if (nextScope === null) {
+        // Widened to Workbook scope: strip old sheet qualifier so 'OldSheet'!Name -> NewName
+        replacement = spec.newName;
+      } else if (nextScope === currentSheetIndex) {
+        // Now local to current sheet: no sheet qualifier needed
+        replacement = spec.newName;
+      } else {
+        // Local to another sheet: always qualify with 'NewTargetSheet'!NewName
+        const targetSheetName = sheetIndexToName.get(nextScope);
+        replacement = targetSheetName
+          ? `${formatExcelSheetPrefix(targetSheetName)}!${spec.newName}`
+          : spec.newName;
+      }
+
+      const originalSlice = formula.slice(replaceStart, hit.end);
+      if (replacement !== originalSlice) {
+        replacements.push({
+          start: replaceStart,
+          end: hit.end,
+          replacement,
+        });
+      }
+      continue;
+    }
+
+    // Plain rename without scope change
+    if (spec.newName !== hit.matchedText) {
+      replacements.push({
+        start: hit.start,
+        end: hit.end,
+        replacement: spec.newName,
+      });
+    }
+  }
+
+  if (replacements.length === 0) {
+    return { formula, count: 0 };
+  }
+
+  return {
+    formula: applyTextReplacements(formula, replacements),
+    count: replacements.length,
+  };
+}
+
+/**
+ * Remap 1-based external link indices inside a formula (e.g., [2] -> [1])
+ * after orphaned externalLink entries have been deleted from workbook.xml.
+ */
+export function remapExternalLinkIndicesInFormula(
+  formula: string,
+  indexMap: Map<number, number>,
+): { formula: string; count: number } {
+  if (!formula || indexMap.size === 0) {
+    return { formula, count: 0 };
+  }
+
+  const tokens = tokenizeExcelFormula(formula);
+  const replacements: TextReplacement[] = [];
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok.type === 'bracket') {
+      const prev = findPrevNonWs(tokens, i);
+      const isStructuredRef =
+        prev && (prev.type === 'identifier' || prev.type === 'bracket');
+      if (isStructuredRef) continue;
+
+      const m = /^\[(\d+)\]$/.exec(tok.value);
+      if (m) {
+        const oldIdx = Number.parseInt(m[1], 10);
+        const newIdx = indexMap.get(oldIdx);
+        if (newIdx !== undefined && newIdx !== oldIdx) {
+          replacements.push({
+            start: tok.start,
+            end: tok.end,
+            replacement: `[${newIdx}]`,
+          });
+        }
+      }
+    } else if (tok.type === 'quotedSheet') {
+      // Replace [N] inside quoted sheet name like '[2]Sheet 1' -> '[1]Sheet 1'
+      let changed = false;
+      const updated = tok.value.replace(/\[(\d+)\]/g, (full, numStr: string) => {
+        const oldIdx = Number.parseInt(numStr, 10);
+        const newIdx = indexMap.get(oldIdx);
+        if (newIdx !== undefined && newIdx !== oldIdx) {
+          changed = true;
+          return `[${newIdx}]`;
+        }
+        return full;
+      });
+      if (changed) {
+        replacements.push({
+          start: tok.start,
+          end: tok.end,
+          replacement: updated,
+        });
+      }
+    }
+  }
+
+  if (replacements.length === 0) {
+    return { formula, count: 0 };
+  }
+
+  return {
+    formula: applyTextReplacements(formula, replacements),
+    count: replacements.length,
+  };
+}

@@ -1,0 +1,625 @@
+export type Locale = 'zh' | 'en';
+
+export interface Translations {
+  appName: string;
+  appSubtitle: string;
+  desktopBadge: string;
+  webBadge: string;
+  modeSingle: string;
+  modeBatch: string;
+  openFile: string;
+  openFiles: string;
+  openFolder: string;
+  openWithSystem: string;
+  dropTitle: string;
+  dropSubtitle: string;
+  dropHint: string;
+  dropOverlay: string;
+  supportedFormats: string;
+  privacyNote: string;
+  healthScore: string;
+  sheetsCount: string;
+  macrosProtected: string;
+  unsavedChanges: string;
+  resetChanges: string;
+  saveAsNew: string;
+  smartClean: string;
+  addName: string;
+  importNames: string;
+  exportCsv: string;
+  exportJson: string;
+  searchPlaceholder: string;
+  regexMode: string;
+  filterAll: string;
+  filterError: string;
+  filterExternal: string;
+  filterHidden: string;
+  filterUnused: string;
+  filterConflict: string;
+  filterBuiltin: string;
+  colName: string;
+  colScope: string;
+  colRefersTo: string;
+  colRefs: string;
+  colStatus: string;
+  colActions: string;
+  scopeWorkbook: string;
+  hiddenLabel: string;
+  visibleLabel: string;
+  selectedCount: string;
+  batchDelete: string;
+  batchRename: string;
+  batchShow: string;
+  batchHide: string;
+  clearSelection: string;
+  inspectorTabDetails: string;
+  inspectorTabExtLinks: string;
+  inspectorEmpty: string;
+  referencesTitle: string;
+  noReferences: string;
+  pivotReadonlyHint: string;
+  sourceCell: string;
+  sourceDefinedName: string;
+  sourceDataValidation: string;
+  sourceConditionalFormatting: string;
+  sourceChart: string;
+  sourcePivotTable: string;
+  sourceSparkline: string;
+  sourceControl: string;
+  sourceQueryTable: string;
+  nonRewritableHint: string;
+  diagRootCauseTitle: string;
+  diagErrorDetail: string;
+  diagExternalDetail: string;
+  diagConflictDetail: string;
+  smartCleanModalTitle: string;
+  smartCleanMatchesCount: string;
+  smartCleanApply: string;
+  extLinksEmpty: string;
+  extLinkOrphan: string;
+  extLinkActive: string;
+  extLinkTarget: string;
+  extLinkCleanupNote: string;
+  editNameTitle: string;
+  addNameTitle: string;
+  fieldName: string;
+  fieldScope: string;
+  fieldRefersTo: string;
+  fieldComment: string;
+  fieldHidden: string;
+  renameSyncNotice: string;
+  cancel: string;
+  confirm: string;
+  save: string;
+  close: string;
+  validationEmpty: string;
+  validationTooLong: string;
+  validationInvalidStart: string;
+  validationInvalidChars: string;
+  validationReservedWord: string;
+  validationCellAddress: string;
+  validationDuplicate: string;
+  dangerDeleteTitle: string;
+  dangerDeleteBuiltIn: string;
+  dangerDeleteReferenced: string;
+  dangerDeleteConfirm: string;
+  saveSummaryTitle: string;
+  saveSummarySubtitle: string;
+  saveSummaryAdded: string;
+  saveSummaryRemoved: string;
+  saveSummaryModified: string;
+  saveSummaryRenamed: string;
+  saveSummaryOrphanExt: string;
+  saveSummaryFullCalc: string;
+  saveSummaryNoChanges: string;
+  saveSuccessToast: string;
+  batchRenameTitle: string;
+  batchRenameModePrefix: string;
+  batchRenameModeSuffix: string;
+  batchRenameModeReplace: string;
+  batchRenameFind: string;
+  batchRenameReplaceWith: string;
+  batchRenameUseRegex: string;
+  batchRenamePreview: string;
+  batchRenameInvalid: string;
+  importTitle: string;
+  importStrategySkip: string;
+  importStrategyOverwrite: string;
+  importPickFile: string;
+  importApply: string;
+  importPreviewCount: string;
+  batchAddFiles: string;
+  batchAddFolder: string;
+  batchClearList: string;
+  batchRuleTitle: string;
+  ruleErrors: string;
+  ruleExternal: string;
+  ruleHidden: string;
+  ruleUnused: string;
+  ruleProtectBuiltin: string;
+  ruleProtectReferenced: string;
+  ruleRemoveOrphanExt: string;
+  batchRunClean: string;
+  batchExportMd: string;
+  batchExportCsv: string;
+  batchInspectSingle: string;
+  batchColFile: string;
+  batchColHealth: string;
+  batchColNames: string;
+  batchColIssues: string;
+  batchColToClean: string;
+  batchColStatus: string;
+  batchEmptyTitle: string;
+  batchEmptySubtitle: string;
+  batchDoneToast: string;
+  statusPending: string;
+  statusCleaned: string;
+  statusSkipped: string;
+  statusError: string;
+  errLegacyXls: string;
+  errBinaryXlsb: string;
+  errInvalidZip: string;
+  errMissingWorkbook: string;
+  noMatchingNames: string;
+  smartCleanPreview: string;
+  smartCleanEmpty: string;
+  loadDemoFile: string;
+  modeLive: string;
+  pinWindow: string;
+  unpinWindow: string;
+  openInAppWarning: string;
+  switchToLiveBtn: string;
+  liveDesktopOnlyTitle: string;
+  liveDesktopOnlyDesc: string;
+  liveEmptyTitle: string;
+  liveEmptyDesc: string;
+  liveRefresh: string;
+  liveWorkbookSelect: string;
+  liveActiveBadge: string;
+  liveUnsavedBadge: string;
+  liveSafetyHint: string;
+  liveSaveInApp: string;
+  liveSavedToast: string;
+  liveOpenOfflineAudit: string;
+  liveGotoBtn: string;
+  liveGotoSuccess: string;
+  liveEditSuccess: string;
+  liveEditRenamedSuccess: string;
+  liveDeleteSuccess: string;
+  liveAddSuccess: string;
+  liveSmartCleanConfirm: string;
+  liveSmartCleanEmpty: string;
+  liveNoDiskFileHint: string;
+  undo: string;
+  redo: string;
+  unhideAll: string;
+  upstreamDepsTitle: string;
+  liveScanRefs: string;
+  liveScanningRefs: string;
+  liveScanRefsDone: string;
+  liveScanRefsPrompt: string;
+  liveGotoCellTip: string;
+  liveGotoCellSuccess: string;
+  liveSkippedArrayNotice: string;
+}
+
+const zh: Translations = {
+  appName: '表格名称管理器',
+  appSubtitle: 'Excel / WPS 通用离线无损名称管理工具',
+  desktopBadge: '桌面版 · 本地运行',
+  webBadge: '纯本地 · 零上传',
+  modeSingle: '单文件管理',
+  modeBatch: '多文件批处理',
+  openFile: '打开表格',
+  openFiles: '选择多个表格',
+  openFolder: '扫描文件夹',
+  openWithSystem: '用 Excel / WPS 打开',
+  dropTitle: '拖入 .xlsx / .xlsm 表格文件，或点击下方按钮打开',
+  dropSubtitle: '100% 本地解析与无损外科手术写回，完整保留样式、公式、图表、透视表与 VBA 宏',
+  dropHint: '支持 Excel 与 WPS 表格（.xlsx / .xlsm / .xltx / .xltm）',
+  dropOverlay: '松开鼠标导入表格文件',
+  supportedFormats: '支持 .xlsx · .xlsm · .xltx · .xltm',
+  privacyNote: '全程离线本地处理，数据绝不离开你的电脑',
+  healthScore: '健康分',
+  sheetsCount: '工作表',
+  macrosProtected: '含 VBA 宏（原字节保护）',
+  unsavedChanges: '有未保存修改',
+  resetChanges: '还原',
+  saveAsNew: '导出新文件',
+  smartClean: '一键体检清理',
+  addName: '新建名称',
+  importNames: '导入清单',
+  exportCsv: '导出 CSV',
+  exportJson: '导出 JSON',
+  searchPlaceholder: '搜索名称、引用位置或备注...',
+  regexMode: '正则',
+  filterAll: '全部',
+  filterError: '报错断链',
+  filterExternal: '外部链接',
+  filterHidden: '隐藏名称',
+  filterUnused: '未被引用',
+  filterConflict: '同名冲突',
+  filterBuiltin: '内置保留',
+  colName: '名称',
+  colScope: '作用域',
+  colRefersTo: '引用位置 / 公式',
+  colRefs: '被引用',
+  colStatus: '诊断标签',
+  colActions: '操作',
+  scopeWorkbook: '工作簿',
+  hiddenLabel: '已隐藏',
+  visibleLabel: '可见',
+  selectedCount: '已选 {n} 项',
+  batchDelete: '删除所选',
+  batchRename: '批量重命名',
+  batchShow: '设为可见',
+  batchHide: '设为隐藏',
+  clearSelection: '取消选择',
+  inspectorTabDetails: '详情与引用反查',
+  inspectorTabExtLinks: '外部链接 ({n})',
+  inspectorEmpty: '点击左侧任意名称，查看详细信息与全工作簿引用位置',
+  referencesTitle: '引用反查（L1 公式 + L2 图表/透视表）',
+  noReferences: '未在公式、数据验证、条件格式、图表或透视表中发现引用',
+  pivotReadonlyHint: '透视表数据源引用：重命名时将高亮提示，不直接改写透视缓存',
+  sourceCell: '单元格公式',
+  sourceDefinedName: '其他名称公式',
+  sourceDataValidation: '数据验证',
+  sourceConditionalFormatting: '条件格式',
+  sourceChart: '图表系列公式',
+  sourcePivotTable: '透视表数据源',
+  sourceSparkline: '迷你图数据源',
+  sourceControl: '表单控件 / 形状',
+  sourceQueryTable: '查询表 / PowerQuery',
+  nonRewritableHint: '该来源（透视表 / 控件 / 查询表）仅反查保护，重命名时请按需在表格内复核',
+  diagRootCauseTitle: '诊断说明',
+  diagErrorDetail: '公式含无效错误值：{tokens}',
+  diagExternalDetail: '指向外部工作簿：{targets}',
+  diagConflictDetail: '与以下作用域存在同名冲突：{scopes}',
+  smartCleanModalTitle: '智能清理配置与预览',
+  smartCleanMatchesCount: '命中 {n} 个待清理名称',
+  smartCleanApply: '移除命中项',
+  extLinksEmpty: '当前工作簿未注册任何外部工作簿链接（externalLinks）',
+  extLinkOrphan: '已孤立（保存时可根除）',
+  extLinkActive: '仍有 {n} 处引用',
+  extLinkTarget: '外部目标',
+  extLinkCleanupNote: '开启「根除孤立外链」后，保存时会自动移除无引用的 externalLink 注册并重排剩余序号，彻底消除打开弹窗。',
+  editNameTitle: '编辑定义名称',
+  addNameTitle: '新建定义名称',
+  fieldName: '名称',
+  fieldScope: '作用域',
+  fieldRefersTo: '引用位置 / 公式（可省略等号）',
+  fieldComment: '备注说明',
+  fieldHidden: '隐藏此名称（原生名称管理器中不可见）',
+  renameSyncNotice: '重命名后，导出时将通过 Excel 公式词法分析器自动同步改写全工作簿公式与图表引用，并写入重新计算标记。',
+  cancel: '取消',
+  confirm: '确认',
+  save: '确定',
+  close: '关闭',
+  validationEmpty: '名称不能为空',
+  validationTooLong: '名称长度不能超过 255 个字符',
+  validationInvalidStart: '首字符必须是字母、汉字、下划线 (_) 或反斜杠 (\\)',
+  validationInvalidChars: '不能包含空格或特殊符号（仅允许字母、数字、汉字、_ . ? \\）',
+  validationReservedWord: '不能使用保留字（C、R、TRUE、FALSE）',
+  validationCellAddress: '不能与单元格地址（如 A1、R1C1）冲突',
+  validationDuplicate: '同一作用域下已存在相同名称（不区分大小写）',
+  dangerDeleteTitle: '高危删除确认',
+  dangerDeleteBuiltIn: '包含 {n} 个内置保留名称（如打印区域/筛选区域），删除可能导致打印或筛选设置失效。',
+  dangerDeleteReferenced: '包含 {n} 个当前仍被引用的名称，删除后相关单元格/图表公式可能出现 #NAME? 错误。',
+  dangerDeleteConfirm: '确认删除所选名称',
+  saveSummaryTitle: '导出前变更核对',
+  saveSummarySubtitle: '为确保原文件安全，工具始终导出为新文件，绝不静默覆盖原文件。',
+  saveSummaryAdded: '新增名称',
+  saveSummaryRemoved: '移除名称',
+  saveSummaryModified: '修改名称',
+  saveSummaryRenamed: '安全重命名',
+  saveSummaryOrphanExt: '保存时自动根除孤立外部链接注册（消除打开弹窗）',
+  saveSummaryFullCalc: '写入 fullCalcOnLoad="1"（打开自动刷新公式结果）',
+  saveSummaryNoChanges: '当前没有尚未保存的修改，仍可导出清理孤立外链后的副本。',
+  saveSuccessToast: '导出成功：{file}（改写 {rewritten} 处公式，移除 {ext} 个孤立外链）',
+  batchRenameTitle: '批量重命名（已选 {n} 项）',
+  batchRenameModePrefix: '添加前缀',
+  batchRenameModeSuffix: '添加后缀',
+  batchRenameModeReplace: '查找替换',
+  batchRenameFind: '查找内容',
+  batchRenameReplaceWith: '替换为 / 文本',
+  batchRenameUseRegex: '使用正则表达式',
+  batchRenamePreview: '改名预览',
+  batchRenameInvalid: '非法或冲突',
+  importTitle: '导入名称清单（CSV / JSON）',
+  importStrategySkip: '跳过同名项',
+  importStrategyOverwrite: '覆盖同名项',
+  importPickFile: '选择 CSV 或 JSON 文件',
+  importApply: '导入所选名称',
+  importPreviewCount: '解析到 {n} 条记录（有效 {valid} 条）',
+  batchAddFiles: '添加文件',
+  batchAddFolder: '扫描文件夹',
+  batchClearList: '清空列表',
+  batchRuleTitle: '批量清理规则',
+  ruleErrors: '报错 / 断链名称（#REF! / #NAME? 等）',
+  ruleExternal: '外部工作簿链接名称（[xxx.xlsx]）',
+  ruleHidden: '隐藏名称（hidden="1"）',
+  ruleUnused: '全表未被引用名称',
+  ruleProtectBuiltin: '保护内置保留名称（打印区域 / 筛选区域）',
+  ruleProtectReferenced: '保护当前仍有引用的名称',
+  ruleRemoveOrphanExt: '同步根除孤立 externalLinks 注册（去打开弹窗）',
+  batchRunClean: '一键批量清理并导出',
+  batchExportMd: '导出 Markdown 报告',
+  batchExportCsv: '导出 CSV 报告',
+  batchInspectSingle: '进入管理',
+  batchColFile: '文件',
+  batchColHealth: '健康分',
+  batchColNames: '名称数',
+  batchColIssues: '问题分布',
+  batchColToClean: '拟清理',
+  batchColStatus: '状态',
+  batchEmptyTitle: '拖入多个表格文件或扫描整个文件夹',
+  batchEmptySubtitle: '一键体检所有底稿/报表的健康分、断链与幽灵外部链接，批量无损清理并生成审计报告',
+  batchDoneToast: '批量处理完成：清理 {cleaned} 个文件，跳过 {skipped} 个，失败 {errors} 个',
+  statusPending: '待处理',
+  statusCleaned: '已清理',
+  statusSkipped: '无需清理',
+  statusError: '错误',
+  errLegacyXls: '暂不支持老旧 .xls 二进制格式或加密工作簿，请先用 Excel/WPS 另存为未加密的 .xlsx/.xlsm。',
+  errBinaryXlsb: '暂不支持 .xlsb 二进制工作簿，请先另存为 .xlsx 或 .xlsm。',
+  errInvalidZip: '无法解析文件：不是有效的 OOXML 表格压缩包。',
+  errMissingWorkbook: '压缩包缺少 xl/workbook.xml，请确认这是有效的 Excel/WPS 表格文件。',
+  noMatchingNames: '没有匹配当前筛选条件的名称',
+  smartCleanPreview: '根据安全清理规则（报错断链 + 外部链接，自动保护内置名与仍在引用项），找到 {n} 个可安全清理的名称，是否移入待删除列表？',
+  smartCleanEmpty: '体检通过！未发现可一键清理的报错断链或未引用外部链接名称。',
+  loadDemoFile: '加载内置示例表格体验',
+  modeLive: '实时联动',
+  pinWindow: '窗口置顶',
+  unpinWindow: '取消置顶',
+  openInAppWarning: '检测到该文件正在 Excel / WPS 中打开：当前读取的是上次按保存（Ctrl+S）时的磁盘版本；导出时将另存为新文件。如需实时同步并点选跳转，请切换到「实时联动」模式。',
+  switchToLiveBtn: '切换到实时联动',
+  liveDesktopOnlyTitle: '「实时联动」仅在 Windows 桌面版可用',
+  liveDesktopOnlyDesc: '请运行编译好的 Windows 桌面端（.exe）以直接附着到正在运行的 Excel / WPS 窗口。',
+  liveEmptyTitle: '未检测到正在打开的 Excel 或 WPS 表格',
+  liveEmptyDesc: '请先在 Microsoft Excel 或 WPS 表格中打开任意工作簿，然后点击下方「刷新检测」按钮（本工具不会在后台偷偷启动空白软件）。',
+  liveRefresh: '刷新检测',
+  liveWorkbookSelect: '当前已打开的工作簿',
+  liveActiveBadge: '当前窗口',
+  liveUnsavedBadge: '有未保存改动',
+  liveSafetyHint: '实时改动会立即同步到 Excel / WPS 内存，但绝不自动覆盖硬盘文件——满意后请按保存，后悔可直接关闭表格选“不保存”撤回。',
+  liveSaveInApp: '在表格中保存',
+  liveSavedToast: '已通知 Excel / WPS 保存当前工作簿',
+  liveOpenOfflineAudit: '转入离线深度体检',
+  liveGotoBtn: '定位跳转',
+  liveGotoSuccess: '已在表格中定位到 {name}',
+  liveEditSuccess: '已实时更新名称 {name}',
+  liveEditRenamedSuccess: '已实时重命名为 {name}（同步改写 {count} 处公式）',
+  liveDeleteSuccess: '已实时删除 {n} 个名称',
+  liveAddSuccess: '已实时创建名称 {name}',
+  liveSmartCleanConfirm: '找到 {n} 个报错断链或外部链接名称（已自动排除内置保留名），是否立即从当前打开的表格内存中删除？',
+  liveSmartCleanEmpty: '当前打开的表格里没有可一键清理的报错断链或外部链接名称。',
+  liveNoDiskFileHint: '该工作簿尚未保存到硬盘，请先保存一次后再转入离线深度体检。',
+  undo: '撤销',
+  redo: '重做',
+  unhideAll: '全部取消隐藏',
+  upstreamDepsTitle: '上游依赖（本名称引用的其他名称）',
+  liveScanRefs: '扫描实时引用',
+  liveScanningRefs: '扫描中...',
+  liveScanRefsDone: '引用扫描完成：共检查 {cells} 个公式单元格',
+  liveScanRefsPrompt: '点击顶部「扫描实时引用」即可反查全工作簿公式与数据验证引用，并支持点击任意引用直跳单元格。',
+  liveGotoCellTip: '点击在表格中选中此单元格',
+  liveGotoCellSuccess: '已跳转到 {sheet}!{addr}',
+  liveSkippedArrayNotice: '（为防损坏，跳过 {n} 个传统数组公式）',
+};
+
+const en: Translations = {
+  appName: 'Sheet Name Manager',
+  appSubtitle: 'Offline Lossless Defined Name Manager for Excel & WPS',
+  desktopBadge: 'Desktop · Local',
+  webBadge: 'Local Only · Zero Upload',
+  modeSingle: 'Single Workbook',
+  modeBatch: 'Batch Audit & Clean',
+  openFile: 'Open Workbook',
+  openFiles: 'Select Files',
+  openFolder: 'Scan Folder',
+  openWithSystem: 'Open in Excel / WPS',
+  dropTitle: 'Drop .xlsx / .xlsm workbooks here, or click below to open',
+  dropSubtitle: '100% local surgical OOXML editing — styles, formulas, charts, pivots, and VBA macros preserved byte-for-byte',
+  dropHint: 'Works with Microsoft Excel & WPS Spreadsheets (.xlsx / .xlsm / .xltx / .xltm)',
+  dropOverlay: 'Release to import workbooks',
+  supportedFormats: 'Supports .xlsx · .xlsm · .xltx · .xltm',
+  privacyNote: 'Runs 100% locally — your files never leave your computer',
+  healthScore: 'Health',
+  sheetsCount: 'Sheets',
+  macrosProtected: 'VBA Macros (Byte-Preserved)',
+  unsavedChanges: 'Unsaved Changes',
+  resetChanges: 'Reset',
+  saveAsNew: 'Export Clean Copy',
+  smartClean: 'Smart Clean',
+  addName: 'New Name',
+  importNames: 'Import',
+  exportCsv: 'Export CSV',
+  exportJson: 'Export JSON',
+  searchPlaceholder: 'Search names, refers-to formulas, or comments...',
+  regexMode: 'Regex',
+  filterAll: 'All',
+  filterError: 'Errors',
+  filterExternal: 'External',
+  filterHidden: 'Hidden',
+  filterUnused: 'Unused',
+  filterConflict: 'Conflict',
+  filterBuiltin: 'Built-in',
+  colName: 'Name',
+  colScope: 'Scope',
+  colRefersTo: 'Refers To',
+  colRefs: 'Refs',
+  colStatus: 'Diagnostics',
+  colActions: 'Actions',
+  scopeWorkbook: 'Workbook',
+  hiddenLabel: 'Hidden',
+  visibleLabel: 'Visible',
+  selectedCount: '{n} selected',
+  batchDelete: 'Delete Selected',
+  batchRename: 'Batch Rename',
+  batchShow: 'Unhide',
+  batchHide: 'Hide',
+  clearSelection: 'Clear',
+  inspectorTabDetails: 'Details & References',
+  inspectorTabExtLinks: 'External Links ({n})',
+  inspectorEmpty: 'Select any defined name on the left to inspect its formula and workbook-wide references.',
+  referencesTitle: 'References (L1 Formulas + L2 Charts / Pivots)',
+  noReferences: 'No references found in cells, defined names, validations, conditional formats, charts, or pivots.',
+  pivotReadonlyHint: 'PivotTable source reference: highlighted during rename; pivot cache is not auto-mutated.',
+  sourceCell: 'Cell Formula',
+  sourceDefinedName: 'Defined Name',
+  sourceDataValidation: 'Data Validation',
+  sourceConditionalFormatting: 'Conditional Format',
+  sourceChart: 'Chart Formula',
+  sourcePivotTable: 'PivotTable Source',
+  sourceSparkline: 'Sparkline Data',
+  sourceControl: 'Form Control / Shape',
+  sourceQueryTable: 'QueryTable / PowerQuery',
+  nonRewritableHint: 'Referenced by PivotTable / Control / QueryTable — highlighted for safety, not auto-mutated on rename.',
+  diagRootCauseTitle: 'Diagnostic Details',
+  diagErrorDetail: 'Contains error literal(s): {tokens}',
+  diagExternalDetail: 'References external workbook(s): {targets}',
+  diagConflictDetail: 'Duplicate name exists in other scope(s): {scopes}',
+  smartCleanModalTitle: 'Smart Cleanup Rules & Preview',
+  smartCleanMatchesCount: '{n} name(s) matched for removal',
+  smartCleanApply: 'Remove Matched',
+  extLinksEmpty: 'No external workbook links registered in this file.',
+  extLinkOrphan: 'Orphaned (auto-removable)',
+  extLinkActive: '{n} active ref(s)',
+  extLinkTarget: 'Target',
+  extLinkCleanupNote: 'When enabled, orphaned externalLink XML parts and relationships are purged on export and remaining [n] indices are remapped.',
+  editNameTitle: 'Edit Defined Name',
+  addNameTitle: 'New Defined Name',
+  fieldName: 'Name',
+  fieldScope: 'Scope',
+  fieldRefersTo: 'Refers To (leading "=" optional)',
+  fieldComment: 'Comment',
+  fieldHidden: 'Hide this name from native Name Manager',
+  renameSyncNotice: 'Renaming uses an Excel formula tokenizer to safely update matching L1 + chart formulas and marks fullCalcOnLoad="1".',
+  cancel: 'Cancel',
+  confirm: 'Confirm',
+  save: 'Apply',
+  close: 'Close',
+  validationEmpty: 'Name cannot be empty',
+  validationTooLong: 'Name cannot exceed 255 characters',
+  validationInvalidStart: 'Must start with a letter, underscore (_), or backslash (\\)',
+  validationInvalidChars: 'Invalid characters (no spaces; allowed: letters, digits, _ . ? \\)',
+  validationReservedWord: 'Reserved name (C, R, TRUE, FALSE)',
+  validationCellAddress: 'Cannot conflict with a cell reference (e.g. A1, R1C1)',
+  validationDuplicate: 'Name already exists in the same scope (case-insensitive)',
+  dangerDeleteTitle: 'Confirm High-Risk Deletion',
+  dangerDeleteBuiltIn: 'Includes {n} built-in name(s) (e.g. Print_Area / FilterDatabase). Deleting may break print/filter settings.',
+  dangerDeleteReferenced: 'Includes {n} actively referenced name(s). Deleting may cause #NAME? errors in formulas or charts.',
+  dangerDeleteConfirm: 'Delete Anyway',
+  saveSummaryTitle: 'Review Changes Before Export',
+  saveSummarySubtitle: 'Original files are never overwritten silently; a clean copy will be exported.',
+  saveSummaryAdded: 'Added',
+  saveSummaryRemoved: 'Removed',
+  saveSummaryModified: 'Modified',
+  saveSummaryRenamed: 'Renamed',
+  saveSummaryOrphanExt: 'Purge orphaned externalLink registrations on export',
+  saveSummaryFullCalc: 'Set fullCalcOnLoad="1" so Excel/WPS refreshes formula caches on open',
+  saveSummaryNoChanges: 'No name edits pending. You can still export a copy to purge orphaned external links.',
+  saveSuccessToast: 'Exported {file} ({rewritten} formula rewrites, {ext} orphan links removed)',
+  batchRenameTitle: 'Batch Rename ({n} selected)',
+  batchRenameModePrefix: 'Add Prefix',
+  batchRenameModeSuffix: 'Add Suffix',
+  batchRenameModeReplace: 'Find & Replace',
+  batchRenameFind: 'Find',
+  batchRenameReplaceWith: 'Text / Replace With',
+  batchRenameUseRegex: 'Use Regular Expression',
+  batchRenamePreview: 'Preview',
+  batchRenameInvalid: 'Invalid or duplicate',
+  importTitle: 'Import Defined Names (CSV / JSON)',
+  importStrategySkip: 'Skip duplicates',
+  importStrategyOverwrite: 'Overwrite duplicates',
+  importPickFile: 'Choose CSV or JSON file',
+  importApply: 'Import Names',
+  importPreviewCount: 'Parsed {n} rows ({valid} valid)',
+  batchAddFiles: 'Add Files',
+  batchAddFolder: 'Scan Folder',
+  batchClearList: 'Clear List',
+  batchRuleTitle: 'Batch Cleanup Rules',
+  ruleErrors: 'Broken / Error names (#REF!, #NAME?, etc.)',
+  ruleExternal: 'External workbook links ([xxx.xlsx])',
+  ruleHidden: 'Hidden names (hidden="1")',
+  ruleUnused: 'Unused orphan names',
+  ruleProtectBuiltin: 'Protect built-in names (Print_Area / FilterDatabase)',
+  ruleProtectReferenced: 'Protect names with active references',
+  ruleRemoveOrphanExt: 'Purge orphaned externalLinks registrations',
+  batchRunClean: 'Batch Clean & Export',
+  batchExportMd: 'Export Markdown Report',
+  batchExportCsv: 'Export CSV Report',
+  batchInspectSingle: 'Inspect',
+  batchColFile: 'Workbook',
+  batchColHealth: 'Health',
+  batchColNames: 'Names',
+  batchColIssues: 'Issues',
+  batchColToClean: 'To Clean',
+  batchColStatus: 'Status',
+  batchEmptyTitle: 'Drop multiple workbooks or scan a folder',
+  batchEmptySubtitle: 'Audit health scores, broken links, and ghost external references across folders and export clean copies with a full report.',
+  batchDoneToast: 'Batch complete: {cleaned} cleaned, {skipped} skipped, {errors} failed',
+  statusPending: 'Pending',
+  statusCleaned: 'Cleaned',
+  statusSkipped: 'Clean',
+  statusError: 'Error',
+  errLegacyXls: 'Legacy .xls binary or encrypted workbooks are not supported. Save as unencrypted .xlsx/.xlsm first.',
+  errBinaryXlsb: 'Binary .xlsb workbooks are not supported. Save as .xlsx or .xlsm first.',
+  errInvalidZip: 'Invalid spreadsheet archive.',
+  errMissingWorkbook: 'Missing xl/workbook.xml — not a valid OOXML spreadsheet.',
+  noMatchingNames: 'No defined names match the current filter.',
+  smartCleanPreview: 'Found {n} safely removable name(s) (broken errors + external links, protecting built-in & referenced names). Remove them from the working list?',
+  smartCleanEmpty: 'Looking good! No broken or unreferenced external names found for smart cleanup.',
+  loadDemoFile: 'Load Built-in Demo Workbook',
+  modeLive: 'Live Link',
+  pinWindow: 'Pin On Top',
+  unpinWindow: 'Unpin',
+  openInAppWarning: 'This file appears to be open in Excel / WPS: showing the last saved disk snapshot. Export writes a clean copy. Switch to Live Link to edit the open window directly.',
+  switchToLiveBtn: 'Switch to Live Link',
+  liveDesktopOnlyTitle: 'Live Link is available in the Windows Desktop App',
+  liveDesktopOnlyDesc: 'Run the compiled Windows desktop executable (.exe) to attach directly to running Excel / WPS workbooks.',
+  liveEmptyTitle: 'No open Excel or WPS workbooks detected',
+  liveEmptyDesc: 'Open any spreadsheet in Microsoft Excel or WPS Spreadsheets first, then click Refresh (this tool never launches hidden background instances).',
+  liveRefresh: 'Refresh',
+  liveWorkbookSelect: 'Open Workbooks',
+  liveActiveBadge: 'Active',
+  liveUnsavedBadge: 'Unsaved',
+  liveSafetyHint: 'Edits apply live in Excel / WPS memory without auto-overwriting disk — save when satisfied, or close without saving to revert safely.',
+  liveSaveInApp: 'Save in App',
+  liveSavedToast: 'Saved workbook in Excel / WPS',
+  liveOpenOfflineAudit: 'Deep Offline Audit',
+  liveGotoBtn: 'Jump to Range',
+  liveGotoSuccess: 'Selected {name} in spreadsheet',
+  liveEditSuccess: 'Updated {name} live',
+  liveEditRenamedSuccess: 'Renamed to {name} live ({count} formula rewrites)',
+  liveDeleteSuccess: 'Deleted {n} name(s) live',
+  liveAddSuccess: 'Created {name} live',
+  liveSmartCleanConfirm: 'Found {n} broken error or external link name(s) (built-in names protected). Delete them from the live workbook memory now?',
+  liveSmartCleanEmpty: 'No broken error or external link names found in the active workbook.',
+  liveNoDiskFileHint: 'Save this workbook to disk first before running Deep Offline Audit.',
+  undo: 'Undo',
+  redo: 'Redo',
+  unhideAll: 'Unhide All',
+  upstreamDepsTitle: 'Upstream Dependencies',
+  liveScanRefs: 'Scan Live Refs',
+  liveScanningRefs: 'Scanning...',
+  liveScanRefsDone: 'Reference scan complete: checked {cells} formula cells',
+  liveScanRefsPrompt: 'Click "Scan Live Refs" above to reverse-lookup formula & validation references, then click any hit to jump straight to that cell.',
+  liveGotoCellTip: 'Click to select this cell in Excel / WPS',
+  liveGotoCellSuccess: 'Jumped to {sheet}!{addr}',
+  liveSkippedArrayNotice: ' ({n} legacy CSE array formula(s) skipped safely)',
+};
+
+export const dictionaries: Record<Locale, Translations> = { zh, en };
+
+export function detectDefaultLocale(): Locale {
+  if (typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh')) {
+    return 'zh';
+  }
+  return 'en';
+}
+
+export function fmt(template: string, vars: Record<string, string | number>): string {
+  return template.replace(/\{(\w+)\}/g, (_, k: string) =>
+    vars[k] !== undefined ? String(vars[k]) : `{${k}}`,
+  );
+}
