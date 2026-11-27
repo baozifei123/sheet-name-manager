@@ -6,7 +6,7 @@
 
 Excel / WPS 通用的离线无损「名称管理器（Defined Names）」桌面软件（基于 Tauri v2 + React 19 + TypeScript）。
 
-> **下载**：前往 [Releases](https://github.com/baozifei123/sheet-name-manager/releases) 下载最新的 `表格名称管理器-vX.Y.Z-win-x64.exe`，双击即用，无需安装。
+> **下载**：前往 [Releases](https://github.com/baozifei123/sheet-name-manager/releases) 下载最新的 `sheet-name-manager-vX.Y.Z-win-x64.exe`，双击即用，无需安装。
 
 ## 核心能力
 

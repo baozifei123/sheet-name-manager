@@ -64,7 +64,7 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path release | Out-Null
           $src = 'src-tauri/target/release/sheet-name-manager.exe'
-          $dest = "release/表格名称管理器-v$version-win-x64.exe"
+          $dest = "release/sheet-name-manager-v$version-win-x64.exe"
           Copy-Item $src $dest
           $hash = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLower()
           "$hash  $(Split-Path $dest -Leaf)" | Out-File -FilePath release/SHA256SUMS.txt -Encoding utf8
@@ -91,7 +91,7 @@ jobs:
           generate_release_notes: false
           body_path: release/NOTES.md
           files: |
-            release/表格名称管理器-v${{ env.RELEASE_VERSION }}-win-x64.exe
+            release/sheet-name-manager-v${{ env.RELEASE_VERSION }}-win-x64.exe
             release/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
