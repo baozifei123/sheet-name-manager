@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import {
+  Bookmark,
   FileSpreadsheet,
+  FileText,
   FolderOpen,
   Globe,
   Layers,
@@ -12,12 +14,22 @@ import {
   Sparkles,
   UploadCloud,
 } from 'lucide-react';
-import { OoxmlError, analyzeWorkbook, type WorkbookAnalysis } from './core';
+import {
+  DocxError,
+  OoxmlError,
+  analyzeDocx,
+  analyzeWorkbook,
+  type DocxAnalysis,
+  type WorkbookAnalysis,
+} from './core';
 import { BatchWorkspace, type BatchWorkbookItem } from './components/BatchWorkspace';
+import { LiveWordWorkspace } from './components/LiveWordWorkspace';
 import { LiveWorkspace } from './components/LiveWorkspace';
+import { SingleDocWorkspace } from './components/SingleDocWorkspace';
 import { SingleFileWorkspace } from './components/SingleFileWorkspace';
 import { detectDefaultLocale, dictionaries, type Locale, type Translations } from './i18n';
 import {
+  getFileKind,
   isSupportedSpreadsheetName,
   isTauriRuntime,
   liveListWorkbooks,
@@ -26,18 +38,34 @@ import {
   pickSpreadsheetFolder,
   readLocalFileShared,
   setWindowAlwaysOnTop,
+  wordListDocuments,
   type LoadedFile,
 } from './platform/bridge';
-import { generateDemoWorkbookBytes } from './platform/demoWorkbook';
+import { generateDemoDocxBytes, generateDemoWorkbookBytes } from './platform/demoWorkbook';
 
 type AppMode = 'live' | 'single' | 'batch';
+type LiveHostKind = 'spreadsheet' | 'document';
+
+type SingleTarget =
+  | {
+      kind: 'spreadsheet';
+      analysis: WorkbookAnalysis;
+      rawBytes: Uint8Array;
+      isOpenInApp?: boolean;
+    }
+  | {
+      kind: 'document';
+      analysis: DocxAnalysis;
+      rawBytes: Uint8Array;
+      isOpenInApp?: boolean;
+    };
 
 interface ToastState {
   message: string;
   tone: 'success' | 'info' | 'error';
 }
 
-function formatOoxmlError(err: unknown, t: Translations): string {
+function formatOfficeError(err: unknown, t: Translations): string {
   if (err instanceof OoxmlError) {
     switch (err.code) {
       case 'LEGACY_XLS_OR_ENCRYPTED':
@@ -50,7 +78,25 @@ function formatOoxmlError(err: unknown, t: Translations): string {
         return t.errMissingWorkbook;
     }
   }
+  if (err instanceof DocxError) {
+    switch (err.code) {
+      case 'LEGACY_DOC_OR_ENCRYPTED':
+        return t.errLegacyDoc;
+      case 'INVALID_ZIP':
+        return t.errInvalidZip;
+      case 'MISSING_DOCUMENT':
+        return t.errMissingDocument;
+    }
+  }
   return err instanceof Error ? err.message : String(err);
+}
+
+function detectLoadedKind(fileName: string): 'spreadsheet' | 'document' {
+  const kind = getFileKind(fileName);
+  if (kind) return kind;
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.doc')) return 'document';
+  return 'spreadsheet';
 }
 
 export function App() {
@@ -58,12 +104,9 @@ export function App() {
   const t = dictionaries[locale];
 
   const [mode, setMode] = useState<AppMode>('single');
+  const [liveHost, setLiveHost] = useState<LiveHostKind>('spreadsheet');
   const [pinned, setPinned] = useState(false);
-  const [singleWorkbook, setSingleWorkbook] = useState<{
-    analysis: WorkbookAnalysis;
-    rawBytes: Uint8Array;
-    isOpenInApp?: boolean;
-  } | null>(null);
+  const [singleTarget, setSingleTarget] = useState<SingleTarget | null>(null);
   const [batchItems, setBatchItems] = useState<BatchWorkbookItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -81,18 +124,21 @@ export function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // Auto-detect open Excel/WPS workbooks on desktop startup -> jump straight into Live Link
+  // Auto-detect open Excel/WPS Spreadsheets OR Word/WPS Writer docs on desktop startup
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    liveListWorkbooks()
-      .then((list) => {
-        if (list.length > 0) {
-          setMode('live');
-        }
-      })
-      .catch(() => {
-        // Ignore if no spreadsheet app is open
-      });
+    Promise.all([
+      liveListWorkbooks().catch(() => []),
+      wordListDocuments().catch(() => []),
+    ]).then(([sheets, docs]) => {
+      if (sheets.length > 0) {
+        setLiveHost('spreadsheet');
+        setMode('live');
+      } else if (docs.length > 0) {
+        setLiveHost('document');
+        setMode('live');
+      }
+    });
   }, []);
 
   const handleTogglePin = async () => {
@@ -113,21 +159,52 @@ export function App() {
         preferredMode ?? (loaded.length > 1 ? 'batch' : mode === 'batch' ? 'batch' : 'single');
       if (targetMode === 'single' && loaded.length === 1) {
         const f = loaded[0];
+        const kind = detectLoadedKind(f.fileName);
         try {
-          const analysis = analyzeWorkbook(f.bytes, f.fileName, f.filePath);
-          setSingleWorkbook({ analysis, rawBytes: f.bytes, isOpenInApp: f.isOpenInApp });
+          if (kind === 'document') {
+            const analysis = analyzeDocx(f.bytes, f.fileName, f.filePath);
+            setSingleTarget({
+              kind: 'document',
+              analysis,
+              rawBytes: f.bytes,
+              isOpenInApp: f.isOpenInApp,
+            });
+          } else {
+            const analysis = analyzeWorkbook(f.bytes, f.fileName, f.filePath);
+            setSingleTarget({
+              kind: 'spreadsheet',
+              analysis,
+              rawBytes: f.bytes,
+              isOpenInApp: f.isOpenInApp,
+            });
+          }
           setMode('single');
         } catch (err) {
-          showToast(`${f.fileName}: ${formatOoxmlError(err, t)}`, 'error');
+          showToast(`${f.fileName}: ${formatOfficeError(err, t)}`, 'error');
         }
         return;
       }
 
       const parsedItems: BatchWorkbookItem[] = loaded.map((f) => {
+        const kind = detectLoadedKind(f.fileName);
+        const id = `${f.filePath ?? f.fileName}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         try {
+          if (kind === 'document') {
+            const docAnalysis = analyzeDocx(f.bytes, f.fileName, f.filePath);
+            return {
+              id,
+              kind: 'document',
+              fileName: f.fileName,
+              filePath: f.filePath,
+              bytes: f.bytes,
+              docAnalysis,
+              status: 'pending',
+            };
+          }
           const analysis = analyzeWorkbook(f.bytes, f.fileName, f.filePath);
           return {
-            id: `${f.filePath ?? f.fileName}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            id,
+            kind: 'spreadsheet',
             fileName: f.fileName,
             filePath: f.filePath,
             bytes: f.bytes,
@@ -136,11 +213,12 @@ export function App() {
           };
         } catch (err) {
           return {
-            id: `${f.filePath ?? f.fileName}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            id,
+            kind,
             fileName: f.fileName,
             filePath: f.filePath,
             bytes: f.bytes,
-            error: formatOoxmlError(err, t),
+            error: formatOfficeError(err, t),
             status: 'error',
           };
         }
@@ -189,7 +267,7 @@ export function App() {
     setIsDragging(false);
     if (isTauriRuntime()) return;
     const files = Array.from(e.dataTransfer.files).filter(
-      (f) => isSupportedSpreadsheetName(f.name) || /\.(xls|xlsb)$/i.test(f.name),
+      (f) => isSupportedSpreadsheetName(f.name) || /\.(xls|xlsb|doc)$/i.test(f.name),
     );
     const loaded: LoadedFile[] = [];
     for (const f of files) {
@@ -236,10 +314,17 @@ export function App() {
     }
   };
 
-  const handleLoadDemo = () => {
+  const handleLoadDemoSheet = () => {
     const bytes = generateDemoWorkbookBytes();
     const analysis = analyzeWorkbook(bytes, '示例财务底稿_2026.xlsm');
-    setSingleWorkbook({ analysis, rawBytes: bytes, isOpenInApp: false });
+    setSingleTarget({ kind: 'spreadsheet', analysis, rawBytes: bytes, isOpenInApp: false });
+    setMode('single');
+  };
+
+  const handleLoadDemoDoc = () => {
+    const bytes = generateDemoDocxBytes();
+    const analysis = analyzeDocx(bytes, '示例审计报告模板_2026.docm');
+    setSingleTarget({ kind: 'document', analysis, rawBytes: bytes, isOpenInApp: false });
     setMode('single');
   };
 
@@ -259,7 +344,7 @@ export function App() {
       <header className="shrink-0 h-13 bg-slate-900 text-white px-4 flex items-center justify-between gap-4 border-b border-slate-800">
         <div className="flex items-center gap-3">
           <div className="h-8 w-8 rounded-lg bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center">
-            <FileSpreadsheet className="h-4 w-4 text-emerald-400" />
+            <Bookmark className="h-4 w-4 text-emerald-400" />
           </div>
           <div className="flex items-center gap-2">
             <h1 className="text-sm font-semibold tracking-tight">{t.appName}</h1>
@@ -320,7 +405,7 @@ export function App() {
           </button>
         </nav>
 
-        {/* Right Controls: Always-On-Top Pin + Language */}
+        {/* Right Controls */}
         <div className="flex items-center gap-2">
           {isTauriRuntime() && (
             <button
@@ -350,27 +435,84 @@ export function App() {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 min-h-0 relative overflow-hidden">
+      <main className="flex-1 min-h-0 relative overflow-hidden flex flex-col">
         {mode === 'live' ? (
-          <LiveWorkspace
-            t={t}
-            onOpenOfflinePath={(p) => void handleOpenOfflineFromLive(p)}
-            onToast={showToast}
-          />
+          <div className="flex-1 min-h-0 flex flex-col">
+            {/* Live Host Sub-Bar: Spreadsheets vs Documents */}
+            <div className="shrink-0 bg-slate-100 border-b border-slate-200 px-5 py-1.5 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setLiveHost('spreadsheet')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
+                  liveHost === 'spreadsheet'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                {t.liveHostSpreadsheets}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLiveHost('document')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
+                  liveHost === 'document'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" />
+                {t.liveHostDocuments}
+              </button>
+            </div>
+            <div className="flex-1 min-h-0">
+              {liveHost === 'spreadsheet' ? (
+                <LiveWorkspace
+                  t={t}
+                  onOpenOfflinePath={(p) => void handleOpenOfflineFromLive(p)}
+                  onToast={showToast}
+                />
+              ) : (
+                <LiveWordWorkspace
+                  t={t}
+                  onOpenOfflinePath={(p) => void handleOpenOfflineFromLive(p)}
+                  onToast={showToast}
+                />
+              )}
+            </div>
+          </div>
         ) : mode === 'single' ? (
-          singleWorkbook ? (
-            <SingleFileWorkspace
-              t={t}
-              analysis={singleWorkbook.analysis}
-              rawBytes={singleWorkbook.rawBytes}
-              isOpenInApp={singleWorkbook.isOpenInApp}
-              onSwitchToLive={() => setMode('live')}
-              onOpenFile={handleOpenSingle}
-              onToast={showToast}
-            />
+          singleTarget ? (
+            singleTarget.kind === 'spreadsheet' ? (
+              <SingleFileWorkspace
+                t={t}
+                analysis={singleTarget.analysis}
+                rawBytes={singleTarget.rawBytes}
+                isOpenInApp={singleTarget.isOpenInApp}
+                onSwitchToLive={() => {
+                  setLiveHost('spreadsheet');
+                  setMode('live');
+                }}
+                onOpenFile={handleOpenSingle}
+                onToast={showToast}
+              />
+            ) : (
+              <SingleDocWorkspace
+                t={t}
+                analysis={singleTarget.analysis}
+                rawBytes={singleTarget.rawBytes}
+                isOpenInApp={singleTarget.isOpenInApp}
+                onSwitchToLive={() => {
+                  setLiveHost('document');
+                  setMode('live');
+                }}
+                onOpenFile={handleOpenSingle}
+                onToast={showToast}
+              />
+            )
           ) : (
             <div className="h-full flex flex-col items-center justify-center p-8">
-              <div className="w-full max-w-xl rounded-2xl border-2 border-dashed border-slate-300 bg-white p-10 text-center shadow-xs hover:border-emerald-400 transition">
+              <div className="w-full max-w-2xl rounded-2xl border-2 border-dashed border-slate-300 bg-white p-10 text-center shadow-xs hover:border-emerald-400 transition">
                 <div className="mx-auto h-14 w-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center mb-4">
                   <UploadCloud className="h-7 w-7 text-emerald-600" />
                 </div>
@@ -404,13 +546,24 @@ export function App() {
                     <FolderOpen className="h-4 w-4" />
                     {t.openFolder}
                   </button>
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
-                    onClick={handleLoadDemo}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900 hover:bg-amber-100"
+                    onClick={handleLoadDemoSheet}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
                     {t.loadDemoFile}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLoadDemoDoc}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-900 hover:bg-blue-100"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    {t.loadDemoDocx}
                   </button>
                 </div>
 
@@ -433,9 +586,21 @@ export function App() {
             onAddFolder={handleOpenFolder}
             onClearAll={() => setBatchItems([])}
             onInspectSingle={(item) => {
-              if (!item.analysis) return;
-              setSingleWorkbook({ analysis: item.analysis, rawBytes: item.bytes });
-              setMode('single');
+              if (item.kind === 'document' && item.docAnalysis) {
+                setSingleTarget({
+                  kind: 'document',
+                  analysis: item.docAnalysis,
+                  rawBytes: item.bytes,
+                });
+                setMode('single');
+              } else if (item.analysis) {
+                setSingleTarget({
+                  kind: 'spreadsheet',
+                  analysis: item.analysis,
+                  rawBytes: item.bytes,
+                });
+                setMode('single');
+              }
             }}
             onUpdateItems={setBatchItems}
             onToast={showToast}

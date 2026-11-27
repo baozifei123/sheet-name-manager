@@ -1,6 +1,6 @@
 {
   "name": "sheet-name-manager",
-  "version": "1.4.0",
+  "version": "2.0.0",
   "private": true,
   "description": "表格名称管理器 — Excel / WPS 通用的离线无损名称管理器（体检清理、L1/L2 引用反查、安全重命名）",
   "type": "module",

@@ -5,6 +5,25 @@
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-11-27
+
+### Added
+
+- **Word / WPS 文字书签管理全功能上线（二合一升级为「Office 名称与书签管理器」）**：
+  - **离线无损 DOCX 引擎（`.docx` / `.docm` / `.dotx` / `.dotm`）**：ZIP 级外科手术改写，原字节保留样式、排版、图片、批注与 VBA 宏；支持正文、页眉页脚、脚注/尾注全部件扫描。
+  - **隐藏书签精准分层**：默认保护目录与交叉引用内置书签（`_Toc*` / `_Ref*` / `_Hlt*`），精准识别并清理复制粘贴垃圾书签（`_Hlk*` / `_GoBack` / `OLE_LINK*`）、空书签与未引用书签。
+  - **全量引用反查与悬空断链检测**：按状态机解析多段拆分复杂域（`REF` / `PAGEREF` / `NOTEREF` / `HYPERLINK \l`）、简单域与原生内部超链接；识别指向不存在书签的悬空断链；重命名同步更新所有引用并写入 `<w:updateFields w:val="true"/>`。
+  - **书签正文预览与 CSV/JSON 批量填值**：支持编辑单段落/空书签正文并继承原 `<w:rPr>` 字体样式且保持书签包裹；跨段落/表格/嵌套结构自动保护为离线只读正文，防止破坏排版。
+  - **Word / WPS 文字实时联动（Windows COM）**：附着正在打开的 Word / WPS 文档（支持 ROT 多进程且自动过滤 `Normal.dotm` 系统模板），支持一键滚动定位选中书签、点击引用跳转、在当前选区打书签、实时填值与重命名同步更新域。
+  - **混合批处理工作台**：一次拖入或扫描文件夹，同时体检清理 `.xlsx/.xlsm` 表格与 `.docx/.docm` 文档。
+- 领域文档升级：`GLOSSARY.md` 与 `docs/adr/0003-docx-bookmark-surgical-rewrite-and-cross-structure-safety.md`。
+
+### Verified
+
+- TypeScript 核心引擎测试 16/16 通过（表格 11 项 + 文档书签 5 项）。
+- Rust COM 单元测试 4/4 + `clippy -D warnings` 通过。
+- 真实 WPS Office 12.1 表格 + 文字双端 COM 实机联调全部通过。
+
 ## [1.4.0] - 2026-11-27
 
 ### Added

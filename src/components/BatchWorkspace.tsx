@@ -11,14 +11,20 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_CLEANUP_RULE,
+  DEFAULT_DOCX_CLEANUP_RULE,
+  bookmarkEntriesToDrafts,
   buildBatchReportCsv,
   buildBatchReportMarkdown,
   buildCleanedFileName,
   entriesToDrafts,
+  selectBookmarksForCleanup,
   selectNamesForCleanup,
+  writeDocxChanges,
   writeWorkbookChanges,
   type BatchCleanupReportItem,
   type CleanupRule,
+  type DocxAnalysis,
+  type DocxCleanupRule,
   type WorkbookAnalysis,
   type WriteSummary,
 } from '../core';
@@ -27,10 +33,12 @@ import { saveBatchOutputs, saveTextFile } from '../platform/bridge';
 
 export interface BatchWorkbookItem {
   id: string;
+  kind: 'spreadsheet' | 'document';
   fileName: string;
   filePath?: string;
   bytes: Uint8Array;
   analysis?: WorkbookAnalysis;
+  docAnalysis?: DocxAnalysis;
   error?: string;
   status: 'pending' | 'cleaned' | 'skipped' | 'error';
   writeSummary?: WriteSummary;
@@ -58,26 +66,38 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
   onToast,
 }) => {
   const [rule, setRule] = useState<CleanupRule>(DEFAULT_CLEANUP_RULE);
+  const [docRule, setDocRule] = useState<DocxCleanupRule>(DEFAULT_DOCX_CLEANUP_RULE);
   const [running, setRunning] = useState(false);
+
+  const hasDocs = items.some((i) => i.kind === 'document');
+  const hasSheets = items.some((i) => i.kind === 'spreadsheet');
 
   const enriched = useMemo(() => {
     return items.map((item) => {
-      const toRemove = item.analysis
-        ? selectNamesForCleanup(item.analysis.names, rule)
-        : [];
+      if (item.kind === 'document') {
+        const toRemove = item.docAnalysis
+          ? selectBookmarksForCleanup(item.docAnalysis.bookmarks, docRule)
+          : [];
+        return { item, toRemoveCount: toRemove.length };
+      }
+      const toRemove = item.analysis ? selectNamesForCleanup(item.analysis.names, rule) : [];
       return { item, toRemoveCount: toRemove.length };
     });
-  }, [items, rule]);
+  }, [items, rule, docRule]);
 
   const totalToCleanFiles = useMemo(
     () =>
-      enriched.filter(
-        ({ item, toRemoveCount }) =>
+      enriched.filter(({ item, toRemoveCount }) => {
+        if (item.kind === 'document') {
+          return Boolean(item.docAnalysis && toRemoveCount > 0);
+        }
+        return Boolean(
           item.analysis &&
-          (toRemoveCount > 0 ||
-            (rule.removeOrphanExternalLinks &&
-              item.analysis.externalLinks.some((l) => l.referenceCount === 0))),
-      ).length,
+            (toRemoveCount > 0 ||
+              (rule.removeOrphanExternalLinks &&
+                item.analysis.externalLinks.some((l) => l.referenceCount === 0))),
+        );
+      }).length,
     [enriched, rule.removeOrphanExternalLinks],
   );
 
@@ -88,7 +108,8 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
         filePath: item.filePath,
         status: item.status === 'pending' ? 'skipped' : item.status,
         errorMessage: item.error,
-        healthScoreBefore: item.analysis?.healthScore,
+        healthScoreBefore:
+          item.kind === 'document' ? item.docAnalysis?.healthScore : item.analysis?.healthScore,
         summary: item.writeSummary,
       })),
     [items],
@@ -105,16 +126,65 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
 
       const nextItems: BatchWorkbookItem[] = [];
       for (const item of items) {
-        if (!item.analysis || item.error) {
+        if (item.error || (item.kind === 'spreadsheet' ? !item.analysis : !item.docAnalysis)) {
           errorCount++;
           nextItems.push({ ...item, status: 'error' });
           continue;
         }
 
-        const toRemove = selectNamesForCleanup(item.analysis.names, rule);
+        if (item.kind === 'document' && item.docAnalysis) {
+          const toRemove = selectBookmarksForCleanup(item.docAnalysis.bookmarks, docRule);
+          if (toRemove.length === 0) {
+            skippedCount++;
+            nextItems.push({ ...item, status: 'skipped' });
+            continue;
+          }
+          try {
+            const removeIds = new Set(toRemove.map((b) => b.id));
+            const keptDrafts = bookmarkEntriesToDrafts(
+              item.docAnalysis.bookmarks.filter((b) => !removeIds.has(b.id)),
+            );
+            const result = writeDocxChanges(item.bytes, { drafts: keptDrafts });
+            outputs.push({
+              fileName: buildCleanedFileName(item.fileName),
+              bytes: result.bytes,
+            });
+            cleanedCount++;
+            nextItems.push({
+              ...item,
+              status: 'cleaned',
+              writeSummary: {
+                originalNameCount: result.summary.originalCount,
+                finalNameCount: result.summary.finalCount,
+                addedCount: 0,
+                removedCount: result.summary.removedCount,
+                inlinedCount: 0,
+                modifiedCount: 0,
+                renamedCount: 0,
+                rewrittenFormulaCount: 0,
+                rewrittenFileCount: result.summary.rewrittenPartCount,
+                removedExternalLinkCount: 0,
+                remappedExternalLinkCount: 0,
+                pivotWarnings: [],
+                setFullCalcOnLoad: false,
+              },
+            });
+          } catch (err) {
+            errorCount++;
+            nextItems.push({
+              ...item,
+              status: 'error',
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+          continue;
+        }
+
+        const analysis = item.analysis!;
+        const toRemove = selectNamesForCleanup(analysis.names, rule);
         const hasOrphanLinks =
           rule.removeOrphanExternalLinks &&
-          item.analysis.externalLinks.some((l) => l.referenceCount === 0);
+          analysis.externalLinks.some((l) => l.referenceCount === 0);
 
         if (toRemove.length === 0 && !hasOrphanLinks) {
           skippedCount++;
@@ -124,9 +194,7 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
 
         try {
           const removeIds = new Set(toRemove.map((n) => n.id));
-          const keptDrafts = entriesToDrafts(
-            item.analysis.names.filter((n) => !removeIds.has(n.id)),
-          );
+          const keptDrafts = entriesToDrafts(analysis.names.filter((n) => !removeIds.has(n.id)));
           const result = writeWorkbookChanges(item.bytes, {
             drafts: keptDrafts,
             removeOrphanExternalLinks: rule.removeOrphanExternalLinks,
@@ -154,14 +222,14 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
       onUpdateItems(() => nextItems);
 
       if (outputs.length > 0) {
-        // Attach batch cleanup report alongside cleaned files
         const reportMd = buildBatchReportMarkdown(
           nextItems.map((it) => ({
             fileName: it.fileName,
             filePath: it.filePath,
             status: it.status === 'pending' ? 'skipped' : it.status,
             errorMessage: it.error,
-            healthScoreBefore: it.analysis?.healthScore,
+            healthScoreBefore:
+              it.kind === 'document' ? it.docAnalysis?.healthScore : it.analysis?.healthScore,
             summary: it.writeSummary,
           })),
         );
@@ -296,174 +364,256 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {enriched.map(({ item, toRemoveCount }) => (
-                  <tr key={item.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-2.5">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <FileSpreadsheet className="h-4 w-4 text-emerald-600 shrink-0" />
-                        <div className="min-w-0">
-                          <div className="font-medium text-slate-900 truncate max-w-xs">
-                            {item.fileName}
-                          </div>
-                          {item.filePath && (
-                            <div className="text-[10px] font-mono text-slate-400 truncate max-w-xs">
-                              {item.filePath}
+                {enriched.map(({ item, toRemoveCount }) => {
+                  const health =
+                    item.kind === 'document'
+                      ? item.docAnalysis?.healthScore
+                      : item.analysis?.healthScore;
+                  const totalCount =
+                    item.kind === 'document'
+                      ? item.docAnalysis?.summary.total
+                      : item.analysis?.summary.total;
+                  return (
+                    <tr key={item.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {item.kind === 'document' ? (
+                            <FileText className="h-4 w-4 text-blue-600 shrink-0" />
+                          ) : (
+                            <FileSpreadsheet className="h-4 w-4 text-emerald-600 shrink-0" />
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`rounded px-1 py-0.2 text-[10px] font-semibold ${
+                                  item.kind === 'document'
+                                    ? 'bg-blue-100 text-blue-700'
+                                    : 'bg-emerald-100 text-emerald-700'
+                                }`}
+                              >
+                                {item.kind === 'document' ? t.batchKindDoc : t.batchKindSheet}
+                              </span>
+                              <span className="font-medium text-slate-900 truncate max-w-xs">
+                                {item.fileName}
+                              </span>
                             </div>
-                          )}
+                            {item.filePath && (
+                              <div className="text-[10px] font-mono text-slate-400 truncate max-w-xs">
+                                {item.filePath}
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5 text-center">
-                      {item.analysis ? (
-                        <span
-                          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                            item.analysis.healthScore >= 85
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : item.analysis.healthScore >= 60
-                                ? 'bg-amber-50 text-amber-700'
-                                : 'bg-rose-50 text-rose-700'
-                          }`}
-                        >
-                          {item.analysis.healthScore}
-                        </span>
-                      ) : (
-                        '-'
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">
-                      {item.analysis ? item.analysis.summary.total : '-'}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      {item.error ? (
-                        <span className="inline-flex items-center gap-1 text-rose-600 text-[11px]">
-                          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                          {item.error}
-                        </span>
-                      ) : item.analysis ? (
-                        <div className="flex flex-wrap gap-1 text-[10px]">
-                          {item.analysis.summary.error > 0 && (
-                            <span className="rounded bg-rose-100 text-rose-700 px-1.5 py-0.5 font-medium">
-                              {t.filterError} {item.analysis.summary.error}
-                            </span>
-                          )}
-                          {item.analysis.summary.external > 0 && (
-                            <span className="rounded bg-orange-100 text-orange-800 px-1.5 py-0.5 font-medium">
-                              {t.filterExternal} {item.analysis.summary.external}
-                            </span>
-                          )}
-                          {item.analysis.summary.hidden > 0 && (
-                            <span className="rounded bg-purple-100 text-purple-700 px-1.5 py-0.5 font-medium">
-                              {t.filterHidden} {item.analysis.summary.hidden}
-                            </span>
-                          )}
-                          {item.analysis.summary.unused > 0 && (
-                            <span className="rounded bg-slate-100 text-slate-600 px-1.5 py-0.5 font-medium">
-                              {t.filterUnused} {item.analysis.summary.unused}
-                            </span>
-                          )}
-                          {item.analysis.summary.error === 0 &&
-                            item.analysis.summary.external === 0 &&
-                            item.analysis.summary.hidden === 0 &&
-                            item.analysis.summary.unused === 0 && (
-                              <span className="inline-flex items-center gap-0.5 text-emerald-600">
-                                <CheckCircle2 className="h-3 w-3" />
-                                Clean
+                      </td>
+                      <td className="px-3 py-2.5 text-center">
+                        {health !== undefined ? (
+                          <span
+                            className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                              health >= 85
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : health >= 60
+                                  ? 'bg-amber-50 text-amber-700'
+                                  : 'bg-rose-50 text-rose-700'
+                            }`}
+                          >
+                            {health}
+                          </span>
+                        ) : (
+                          '-'
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">
+                        {totalCount ?? '-'}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {item.error ? (
+                          <span className="inline-flex items-center gap-1 text-rose-600 text-[11px]">
+                            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                            {item.error}
+                          </span>
+                        ) : item.kind === 'document' && item.docAnalysis ? (
+                          <div className="flex flex-wrap gap-1 text-[10px]">
+                            {item.docAnalysis.summary.junk > 0 && (
+                              <span className="rounded bg-rose-100 text-rose-700 px-1.5 py-0.5 font-medium">
+                                {t.docxFilterJunk} {item.docAnalysis.summary.junk}
                               </span>
                             )}
-                        </div>
-                      ) : null}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-amber-700">
-                      {toRemoveCount > 0 ? `-${toRemoveCount}` : '0'}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      {item.status === 'cleaned' && (
-                        <span className="rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 text-[10px] font-medium">
-                          {t.statusCleaned}
-                        </span>
-                      )}
-                      {item.status === 'skipped' && (
-                        <span className="rounded-full bg-slate-100 text-slate-600 px-2 py-0.5 text-[10px] font-medium">
-                          {t.statusSkipped}
-                        </span>
-                      )}
-                      {item.status === 'pending' && (
-                        <span className="rounded-full bg-amber-50 text-amber-700 px-2 py-0.5 text-[10px] font-medium">
-                          {t.statusPending}
-                        </span>
-                      )}
-                      {item.status === 'error' && (
-                        <span className="rounded-full bg-rose-100 text-rose-700 px-2 py-0.5 text-[10px] font-medium">
-                          {t.statusError}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5 text-right">
-                      {item.analysis && (
-                        <button
-                          type="button"
-                          onClick={() => onInspectSingle(item)}
-                          className="rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-                        >
-                          {t.batchInspectSingle}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                            {item.docAnalysis.summary.danglingRefs > 0 && (
+                              <span className="rounded bg-orange-100 text-orange-800 px-1.5 py-0.5 font-medium">
+                                {fmt(t.docxDanglingTab, { n: item.docAnalysis.summary.danglingRefs })}
+                              </span>
+                            )}
+                            {item.docAnalysis.summary.empty > 0 && (
+                              <span className="rounded bg-amber-100 text-amber-800 px-1.5 py-0.5 font-medium">
+                                {t.docxFilterEmpty} {item.docAnalysis.summary.empty}
+                              </span>
+                            )}
+                            {item.docAnalysis.summary.junk === 0 &&
+                              item.docAnalysis.summary.danglingRefs === 0 && (
+                                <span className="inline-flex items-center gap-0.5 text-emerald-600">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  Clean
+                                </span>
+                              )}
+                          </div>
+                        ) : item.analysis ? (
+                          <div className="flex flex-wrap gap-1 text-[10px]">
+                            {item.analysis.summary.error > 0 && (
+                              <span className="rounded bg-rose-100 text-rose-700 px-1.5 py-0.5 font-medium">
+                                {t.filterError} {item.analysis.summary.error}
+                              </span>
+                            )}
+                            {item.analysis.summary.external > 0 && (
+                              <span className="rounded bg-orange-100 text-orange-800 px-1.5 py-0.5 font-medium">
+                                {t.filterExternal} {item.analysis.summary.external}
+                              </span>
+                            )}
+                            {item.analysis.summary.hidden > 0 && (
+                              <span className="rounded bg-purple-100 text-purple-700 px-1.5 py-0.5 font-medium">
+                                {t.filterHidden} {item.analysis.summary.hidden}
+                              </span>
+                            )}
+                            {item.analysis.summary.unused > 0 && (
+                              <span className="rounded bg-slate-100 text-slate-600 px-1.5 py-0.5 font-medium">
+                                {t.filterUnused} {item.analysis.summary.unused}
+                              </span>
+                            )}
+                            {item.analysis.summary.error === 0 &&
+                              item.analysis.summary.external === 0 &&
+                              item.analysis.summary.hidden === 0 &&
+                              item.analysis.summary.unused === 0 && (
+                                <span className="inline-flex items-center gap-0.5 text-emerald-600">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  Clean
+                                </span>
+                              )}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-amber-700">
+                        {toRemoveCount > 0 ? `-${toRemoveCount}` : '0'}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {item.status === 'cleaned' && (
+                          <span className="rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 text-[10px] font-medium">
+                            {t.statusCleaned}
+                          </span>
+                        )}
+                        {item.status === 'skipped' && (
+                          <span className="rounded-full bg-slate-100 text-slate-600 px-2 py-0.5 text-[10px] font-medium">
+                            {t.statusSkipped}
+                          </span>
+                        )}
+                        {item.status === 'pending' && (
+                          <span className="rounded-full bg-amber-50 text-amber-700 px-2 py-0.5 text-[10px] font-medium">
+                            {t.statusPending}
+                          </span>
+                        )}
+                        {item.status === 'error' && (
+                          <span className="rounded-full bg-rose-100 text-rose-700 px-2 py-0.5 text-[10px] font-medium">
+                            {t.statusError}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-right">
+                        {(item.analysis || item.docAnalysis) && (
+                          <button
+                            type="button"
+                            onClick={() => onInspectSingle(item)}
+                            className="rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                          >
+                            {t.batchInspectSingle}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
         </div>
       </div>
 
-      {/* Right: Cleanup Rules Panel */}
+      {/* Right: Cleanup Rules Panel (auto-shows Sheet and/or Doc rules) */}
       <aside className="w-80 shrink-0 border-l border-slate-200 bg-slate-50/70 p-4 flex flex-col justify-between gap-4 overflow-y-auto">
         <div className="space-y-4">
           <h3 className="text-xs font-semibold text-slate-900 uppercase tracking-wider">
             {t.batchRuleTitle}
           </h3>
 
-          <div className="rounded-xl bg-white border border-slate-200 p-3.5 space-y-2.5 text-xs">
-            {(
-              [
-                ['removeErrors', t.ruleErrors],
-                ['removeExternal', t.ruleExternal],
-                ['removeHidden', t.ruleHidden],
-                ['removeUnused', t.ruleUnused],
-              ] as const
-            ).map(([key, label]) => (
-              <label key={key} className="flex items-start gap-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={rule[key]}
-                  onChange={(e) => setRule((r) => ({ ...r, [key]: e.target.checked }))}
-                  className="h-4 w-4 mt-0.5 rounded border-slate-300 text-emerald-600"
-                />
-                <span className="text-slate-700 leading-snug">{label}</span>
-              </label>
-            ))}
-          </div>
+          {(hasSheets || !hasDocs) && (
+            <div className="space-y-2.5">
+              <div className="text-[11px] font-semibold text-emerald-800">{t.liveHostSpreadsheets}</div>
+              <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2 text-xs">
+                {(
+                  [
+                    ['removeErrors', t.ruleErrors],
+                    ['removeExternal', t.ruleExternal],
+                    ['removeHidden', t.ruleHidden],
+                    ['removeUnused', t.ruleUnused],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="flex items-start gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={rule[key]}
+                      onChange={(e) => setRule((r) => ({ ...r, [key]: e.target.checked }))}
+                      className="h-4 w-4 mt-0.5 rounded border-slate-300 text-emerald-600"
+                    />
+                    <span className="text-slate-700 leading-snug">{label}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="rounded-xl bg-white border border-emerald-200 p-3 space-y-2 text-xs">
+                {(
+                  [
+                    ['protectBuiltIn', t.ruleProtectBuiltin],
+                    ['protectReferenced', t.ruleProtectReferenced],
+                    ['removeOrphanExternalLinks', t.ruleRemoveOrphanExt],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="flex items-start gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={rule[key]}
+                      onChange={(e) => setRule((r) => ({ ...r, [key]: e.target.checked }))}
+                      className="h-4 w-4 mt-0.5 rounded border-slate-300 text-emerald-600"
+                    />
+                    <span className="text-slate-700 leading-snug">{label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
 
-          <div className="rounded-xl bg-white border border-emerald-200 p-3.5 space-y-2.5 text-xs">
-            {(
-              [
-                ['protectBuiltIn', t.ruleProtectBuiltin],
-                ['protectReferenced', t.ruleProtectReferenced],
-                ['removeOrphanExternalLinks', t.ruleRemoveOrphanExt],
-              ] as const
-            ).map(([key, label]) => (
-              <label key={key} className="flex items-start gap-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={rule[key]}
-                  onChange={(e) => setRule((r) => ({ ...r, [key]: e.target.checked }))}
-                  className="h-4 w-4 mt-0.5 rounded border-slate-300 text-emerald-600"
-                />
-                <span className="text-slate-700 leading-snug">{label}</span>
-              </label>
-            ))}
-          </div>
+          {hasDocs && (
+            <div className="space-y-2.5">
+              <div className="text-[11px] font-semibold text-blue-800">{t.liveHostDocuments}</div>
+              <div className="rounded-xl bg-white border border-blue-200 p-3 space-y-2 text-xs">
+                {(
+                  [
+                    ['removeJunk', t.docxRuleJunk],
+                    ['removeEmpty', t.docxRuleEmpty],
+                    ['removeHidden', t.docxRuleHidden],
+                    ['removeUnused', t.docxRuleUnused],
+                    ['protectSystemBookmarks', t.docxRuleProtectSystem],
+                    ['protectReferenced', t.ruleProtectReferenced],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="flex items-start gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={docRule[key]}
+                      onChange={(e) => setDocRule((r) => ({ ...r, [key]: e.target.checked }))}
+                      className="h-4 w-4 mt-0.5 rounded border-slate-300 text-blue-600"
+                    />
+                    <span className="text-slate-700 leading-snug">{label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <button

@@ -5,3 +5,4 @@ export * from './formulaTokenizer';
 export * from './ooxmlParser';
 export * from './ooxmlWriter';
 export * from './ioFormat';
+export * from './docx';

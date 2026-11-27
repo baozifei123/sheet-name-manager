@@ -80,6 +80,70 @@ export interface Translations {
   saveSummaryInlined: string;
   liveNewFromSelection: string;
   liveInlineDeleteSuccess: string;
+  loadDemoDocx: string;
+  errLegacyDoc: string;
+  errMissingDocument: string;
+  docxPartsCount: string;
+  docxFilterJunk: string;
+  docxFilterProtected: string;
+  docxFilterEmpty: string;
+  docxFilterCrossStructure: string;
+  docxColBookmark: string;
+  docxColLocation: string;
+  docxColPreview: string;
+  docxColPage: string;
+  docxEmptyAnchor: string;
+  docxCrossStructureReadonly: string;
+  docxEditTitle: string;
+  docxFieldBookmarkName: string;
+  docxFieldBookmarkText: string;
+  docxTextFillHint: string;
+  docxRenameSyncNotice: string;
+  docxValidationTooLong40: string;
+  docxValidationInvalidChars: string;
+  docxDanglingTab: string;
+  docxDanglingEmpty: string;
+  docxDanglingWarn: string;
+  docxRefHyperlink: string;
+  docxRefField: string;
+  docxRefPageref: string;
+  docxRefNoteref: string;
+  docxRefHyperlinkField: string;
+  docxDangerDeleteProtected: string;
+  docxDangerDeleteReferenced: string;
+  docxSaveSummaryFilled: string;
+  docxSaveSummaryUpdateFields: string;
+  docxSaveSuccessToast: string;
+  docxBatchFillTitle: string;
+  docxBatchFillBtn: string;
+  docxBatchFillHint: string;
+  docxBatchFillMatched: string;
+  docxBatchFillApply: string;
+  docxRuleJunk: string;
+  docxRuleEmpty: string;
+  docxRuleHidden: string;
+  docxRuleUnused: string;
+  docxRuleProtectSystem: string;
+  docxSmartCleanTitle: string;
+  liveHostSpreadsheets: string;
+  liveHostDocuments: string;
+  liveWordEmptyTitle: string;
+  liveWordEmptyDesc: string;
+  liveWordSafetyHint: string;
+  liveWordNewFromSelection: string;
+  liveWordAddTitle: string;
+  liveWordSelectionPreview: string;
+  liveWordGotoSuccess: string;
+  liveWordGotoRefSuccess: string;
+  liveWordGotoRefTip: string;
+  liveWordEditSuccess: string;
+  liveWordDeleteSuccess: string;
+  liveWordAddSuccess: string;
+  liveWordSavedToast: string;
+  liveWordSaveInApp: string;
+  liveWordDocSelect: string;
+  batchKindSheet: string;
+  batchKindDoc: string;
   extLinksEmpty: string;
   extLinkOrphan: string;
   extLinkActive: string;
@@ -209,21 +273,21 @@ export interface Translations {
 }
 
 const zh: Translations = {
-  appName: '表格名称管理器',
-  appSubtitle: 'Excel / WPS 通用离线无损名称管理工具',
+  appName: 'Office 名称与书签管理器',
+  appSubtitle: 'Excel / Word / WPS 通用离线无损 + 实时联动管理工具',
   desktopBadge: '桌面版 · 本地运行',
   webBadge: '纯本地 · 零上传',
   modeSingle: '单文件管理',
   modeBatch: '多文件批处理',
-  openFile: '打开表格',
-  openFiles: '选择多个表格',
+  openFile: '打开表格 / 文档',
+  openFiles: '选择多个文件',
   openFolder: '扫描文件夹',
-  openWithSystem: '用 Excel / WPS 打开',
-  dropTitle: '拖入 .xlsx / .xlsm 表格文件，或点击下方按钮打开',
-  dropSubtitle: '100% 本地解析与无损外科手术写回，完整保留样式、公式、图表、透视表与 VBA 宏',
-  dropHint: '支持 Excel 与 WPS 表格（.xlsx / .xlsm / .xltx / .xltm）',
-  dropOverlay: '松开鼠标导入表格文件',
-  supportedFormats: '支持 .xlsx · .xlsm · .xltx · .xltm',
+  openWithSystem: '用 Office / WPS 打开',
+  dropTitle: '拖入 .xlsx/.xlsm 表格或 .docx/.docm 文档，或点击下方打开',
+  dropSubtitle: '100% 本地无损外科手术写回，完整保留样式、排版、公式、图表、透视表与 VBA 宏',
+  dropHint: '支持 Excel / Word / WPS（.xlsx / .xlsm / .docx / .docm）',
+  dropOverlay: '松开鼠标导入 Office 文件',
+  supportedFormats: '支持 .xlsx · .xlsm · .docx · .docm',
   privacyNote: '全程离线本地处理，数据绝不离开你的电脑',
   healthScore: '健康分',
   sheetsCount: '工作表',
@@ -288,6 +352,70 @@ const zh: Translations = {
   saveSummaryInlined: '内联还原并删除',
   liveNewFromSelection: '从当前选区新建',
   liveInlineDeleteSuccess: '已内联还原 {formulas} 处公式并安全删除 {n} 个名称',
+  loadDemoDocx: '加载示例 Word 文档',
+  errLegacyDoc: '暂不支持老旧 .doc 二进制格式或加密文档，请先用 Word/WPS 另存为未加密的 .docx/.docm。',
+  errMissingDocument: '压缩包缺少 word/document.xml，请确认这是有效的 Word/WPS 文档。',
+  docxPartsCount: '部件',
+  docxFilterJunk: '垃圾残留',
+  docxFilterProtected: '内置保护',
+  docxFilterEmpty: '空书签',
+  docxFilterCrossStructure: '跨结构',
+  docxColBookmark: '书签名',
+  docxColLocation: '位置',
+  docxColPreview: '正文预览',
+  docxColPage: '页码',
+  docxEmptyAnchor: '（空锚点）',
+  docxCrossStructureReadonly: '跨段落/表格/嵌套结构：为保护排版完整，离线模式仅支持预览、改名与删除；如需替换正文请用「实时联动」模式。',
+  docxEditTitle: '编辑书签与正文填值',
+  docxFieldBookmarkName: '书签名（1–40 字符，字母/汉字/下划线开头，不含空格）',
+  docxFieldBookmarkText: '书签正文内容（自动继承原字体/字号/加粗颜色并保留书签包裹）',
+  docxTextFillHint: '保存时自动继承原书签样式（<w:rPr>），并保留起止书签标记方便下次再次填值。',
+  docxRenameSyncNotice: '重命名书签将同步改写正文、页眉页脚与脚注中的超链接及 REF/PAGEREF 交叉引用域，并写入打开自动更新域标记。',
+  docxValidationTooLong40: 'Word / WPS 书签名长度不能超过 40 个字符',
+  docxValidationInvalidChars: '书签名只能包含字母、数字、汉字和下划线（不能含空格、点号或横杠）',
+  docxDanglingTab: '悬空断链 ({n})',
+  docxDanglingEmpty: '未发现指向不存在书签的悬空交叉引用或内部超链接',
+  docxDanglingWarn: '以下交叉引用或超链接指向的书签不存在，更新域时将显示「错误!未找到引用源。」',
+  docxRefHyperlink: '内部超链接',
+  docxRefField: 'REF 交叉引用',
+  docxRefPageref: 'PAGEREF 页码引用',
+  docxRefNoteref: 'NOTEREF 注释引用',
+  docxRefHyperlinkField: 'HYPERLINK 域',
+  docxDangerDeleteProtected: '包含 {n} 个内置保护书签（_Toc* / _Ref* / _Hlt*），删除将导致自动目录或交叉引用失效。',
+  docxDangerDeleteReferenced: '包含 {n} 个当前仍被超链接或交叉引用域指向的书签，删除后文档更新域会显示「错误!未找到引用源。」（注意：删除书签不会删除正文文字）。',
+  docxSaveSummaryFilled: '正文填值更新',
+  docxSaveSummaryUpdateFields: '写入 updateFields="true"（打开 Word/WPS 时自动刷新交叉引用显示）',
+  docxSaveSuccessToast: '导出成功：{file}（填值 {filled} 处，同步改写 {refs} 处引用）',
+  docxBatchFillTitle: 'CSV / JSON 批量填值与改名',
+  docxBatchFillBtn: '批量填值',
+  docxBatchFillHint: '选择包含 Name 与 Text（及可选 NewName）列的 CSV 或 JSON 文件，一键把新值填入对应书签。建议先点「导出 CSV」作为填值模板。',
+  docxBatchFillMatched: '匹配到 {matched} 个可填值书签（共 {total} 行，跳过跨结构或未找到项）',
+  docxBatchFillApply: '应用批量填值',
+  docxRuleJunk: '垃圾 / 残留书签（_Hlk* 粘贴高亮、_GoBack、OLE_LINK*）',
+  docxRuleEmpty: '空书签（长度为 0 的纯锚点）',
+  docxRuleHidden: '全部隐藏书签（以下划线 _ 开头）',
+  docxRuleUnused: '全文档未被交叉引用/超链接使用的书签',
+  docxRuleProtectSystem: '保护目录与交叉引用内置书签（_Toc* / _Ref* / _Hlt*）',
+  docxSmartCleanTitle: '文档书签智能清理与预览',
+  liveHostSpreadsheets: '表格（Excel / WPS 表格）',
+  liveHostDocuments: '文档（Word / WPS 文字）',
+  liveWordEmptyTitle: '未检测到正在打开的 Word 或 WPS 文字文档',
+  liveWordEmptyDesc: '请先在 Microsoft Word 或 WPS 文字中打开任意文档，然后点击「刷新检测」（不会自动启动空白程序）。',
+  liveWordSafetyHint: '实时改动立即同步到 Word / WPS 内存，不自动覆盖硬盘文件——满意后请点保存，后悔可直接关闭文档选“不保存”撤回。',
+  liveWordNewFromSelection: '在当前选区打书签',
+  liveWordAddTitle: '在当前选中位置新建书签',
+  liveWordSelectionPreview: '当前文档选区',
+  liveWordGotoSuccess: '已滚动并选中书签 {name}',
+  liveWordGotoRefSuccess: '已跳转到引用位置',
+  liveWordGotoRefTip: '点击在文档中跳转到该交叉引用/超链接',
+  liveWordEditSuccess: '已实时更新书签 {name}（同步更新 {refs} 处引用）',
+  liveWordDeleteSuccess: '已实时移除 {n} 个书签锚点（正文保留）',
+  liveWordAddSuccess: '已在选区创建书签 {name}',
+  liveWordSavedToast: '已通知 Word / WPS 保存当前文档',
+  liveWordSaveInApp: '在文档中保存',
+  liveWordDocSelect: '当前已打开的文档',
+  batchKindSheet: '表格',
+  batchKindDoc: '文档',
   extLinksEmpty: '当前工作簿未注册任何外部工作簿链接（externalLinks）',
   extLinkOrphan: '已孤立（保存时可根除）',
   extLinkActive: '仍有 {n} 处引用',
@@ -417,21 +545,21 @@ const zh: Translations = {
 };
 
 const en: Translations = {
-  appName: 'Sheet Name Manager',
-  appSubtitle: 'Offline Lossless Defined Name Manager for Excel & WPS',
+  appName: 'Office Name & Bookmark Manager',
+  appSubtitle: 'Offline Lossless & Live Manager for Excel, Word & WPS',
   desktopBadge: 'Desktop · Local',
   webBadge: 'Local Only · Zero Upload',
-  modeSingle: 'Single Workbook',
+  modeSingle: 'Single File',
   modeBatch: 'Batch Audit & Clean',
-  openFile: 'Open Workbook',
+  openFile: 'Open Sheet / Doc',
   openFiles: 'Select Files',
   openFolder: 'Scan Folder',
-  openWithSystem: 'Open in Excel / WPS',
-  dropTitle: 'Drop .xlsx / .xlsm workbooks here, or click below to open',
-  dropSubtitle: '100% local surgical OOXML editing — styles, formulas, charts, pivots, and VBA macros preserved byte-for-byte',
-  dropHint: 'Works with Microsoft Excel & WPS Spreadsheets (.xlsx / .xlsm / .xltx / .xltm)',
-  dropOverlay: 'Release to import workbooks',
-  supportedFormats: 'Supports .xlsx · .xlsm · .xltx · .xltm',
+  openWithSystem: 'Open in Office / WPS',
+  dropTitle: 'Drop .xlsx/.xlsm workbooks or .docx/.docm documents here',
+  dropSubtitle: '100% local surgical OOXML editing — styles, layout, formulas, charts, pivots, and VBA macros preserved byte-for-byte',
+  dropHint: 'Works with Excel, Word & WPS (.xlsx / .xlsm / .docx / .docm)',
+  dropOverlay: 'Release to import Office files',
+  supportedFormats: 'Supports .xlsx · .xlsm · .docx · .docm',
   privacyNote: 'Runs 100% locally — your files never leave your computer',
   healthScore: 'Health',
   sheetsCount: 'Sheets',
@@ -496,6 +624,70 @@ const en: Translations = {
   saveSummaryInlined: 'Inlined & Removed',
   liveNewFromSelection: 'New from Selection',
   liveInlineDeleteSuccess: 'Inlined {formulas} formula(s) and safely deleted {n} name(s)',
+  loadDemoDocx: 'Load Demo Word Doc',
+  errLegacyDoc: 'Legacy .doc binary or encrypted documents are not supported. Save as unencrypted .docx/.docm first.',
+  errMissingDocument: 'Missing word/document.xml — not a valid OOXML Word document.',
+  docxPartsCount: 'parts',
+  docxFilterJunk: 'Junk',
+  docxFilterProtected: 'Protected',
+  docxFilterEmpty: 'Empty',
+  docxFilterCrossStructure: 'Cross-Struct',
+  docxColBookmark: 'Bookmark',
+  docxColLocation: 'Part',
+  docxColPreview: 'Text Preview',
+  docxColPage: 'Page',
+  docxEmptyAnchor: '(empty anchor)',
+  docxCrossStructureReadonly: 'Spans multiple paragraphs, table cells, or nested elements: offline text editing is locked to protect layout. Use Live Link for rich range replacement.',
+  docxEditTitle: 'Edit Bookmark & Fill Value',
+  docxFieldBookmarkName: 'Bookmark Name (1–40 chars, starts with letter/underscore, no spaces)',
+  docxFieldBookmarkText: 'Bookmark Text (inherits original font/bold/color and preserves wrapper)',
+  docxTextFillHint: 'Inherits original run styling (<w:rPr>) and keeps <w:bookmarkStart>/<w:bookmarkEnd> wrapped for future updates.',
+  docxRenameSyncNotice: 'Renaming updates internal hyperlinks and REF/PAGEREF/NOTEREF fields across body, headers, footers, and footnotes, and sets updateFields="true".',
+  docxValidationTooLong40: 'Word / WPS bookmark names cannot exceed 40 characters',
+  docxValidationInvalidChars: 'Only letters, digits, and underscores are allowed (no spaces, dots, or hyphens)',
+  docxDanglingTab: 'Dangling Refs ({n})',
+  docxDanglingEmpty: 'No dangling cross-references or broken internal hyperlinks found.',
+  docxDanglingWarn: 'These fields or hyperlinks target missing bookmarks and will show "Error! Reference source not found." on update.',
+  docxRefHyperlink: 'Hyperlink',
+  docxRefField: 'REF Field',
+  docxRefPageref: 'PAGEREF Field',
+  docxRefNoteref: 'NOTEREF Field',
+  docxRefHyperlinkField: 'HYPERLINK Field',
+  docxDangerDeleteProtected: 'Includes {n} system-protected bookmark(s) (_Toc* / _Ref* / _Hlt*). Deleting may break TOC or cross-references.',
+  docxDangerDeleteReferenced: 'Includes {n} referenced bookmark(s). Deleting anchors (body text stays intact) may break cross-references on field update.',
+  docxSaveSummaryFilled: 'Text Values Filled',
+  docxSaveSummaryUpdateFields: 'Write updateFields="true" so Word/WPS refreshes cross-references on open',
+  docxSaveSuccessToast: 'Exported {file} ({filled} filled, {refs} references rewritten)',
+  docxBatchFillTitle: 'Batch Fill / Rename via CSV or JSON',
+  docxBatchFillBtn: 'Batch Fill',
+  docxBatchFillHint: 'Choose a CSV or JSON file with Name and Text (optional NewName) columns. Tip: click Export CSV first to get a ready-to-fill template.',
+  docxBatchFillMatched: 'Matched {matched} editable bookmark(s) from {total} row(s)',
+  docxBatchFillApply: 'Apply Batch Fill',
+  docxRuleJunk: 'Junk / leftover bookmarks (_Hlk*, _GoBack, OLE_LINK*)',
+  docxRuleEmpty: 'Empty zero-length bookmarks',
+  docxRuleHidden: 'All hidden bookmarks (starting with _)',
+  docxRuleUnused: 'Unreferenced bookmarks',
+  docxRuleProtectSystem: 'Protect TOC & cross-reference bookmarks (_Toc* / _Ref* / _Hlt*)',
+  docxSmartCleanTitle: 'Smart Bookmark Cleanup & Preview',
+  liveHostSpreadsheets: 'Spreadsheets (Excel / WPS)',
+  liveHostDocuments: 'Documents (Word / WPS Writer)',
+  liveWordEmptyTitle: 'No open Word or WPS Writer documents detected',
+  liveWordEmptyDesc: 'Open any document in Microsoft Word or WPS Writer first, then click Refresh (this tool never launches hidden instances).',
+  liveWordSafetyHint: 'Edits apply live in Word / WPS memory without overwriting disk — save when ready, or close without saving to revert safely.',
+  liveWordNewFromSelection: 'Add at Selection',
+  liveWordAddTitle: 'Add Bookmark at Current Selection',
+  liveWordSelectionPreview: 'Current Selection',
+  liveWordGotoSuccess: 'Scrolled to bookmark {name}',
+  liveWordGotoRefSuccess: 'Jumped to reference location',
+  liveWordGotoRefTip: 'Click to jump to this cross-reference/hyperlink in Word/WPS',
+  liveWordEditSuccess: 'Updated bookmark {name} live ({refs} ref(s) synced)',
+  liveWordDeleteSuccess: 'Removed {n} bookmark anchor(s) live (text preserved)',
+  liveWordAddSuccess: 'Created bookmark {name} at selection',
+  liveWordSavedToast: 'Saved document in Word / WPS',
+  liveWordSaveInApp: 'Save in App',
+  liveWordDocSelect: 'Open Documents',
+  batchKindSheet: 'Sheet',
+  batchKindDoc: 'Doc',
   extLinksEmpty: 'No external workbook links registered in this file.',
   extLinkOrphan: 'Orphaned (auto-removable)',
   extLinkActive: '{n} active ref(s)',

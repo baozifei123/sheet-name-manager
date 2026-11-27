@@ -77,6 +77,18 @@ interface SharedReadResponse {
 }
 
 const SPREADSHEET_EXTS = ['xlsx', 'xlsm', 'xltx', 'xltm'];
+const DOCUMENT_EXTS = ['docx', 'docm', 'dotx', 'dotm'];
+
+export const ALL_SUPPORTED_EXTS = [...SPREADSHEET_EXTS, ...DOCUMENT_EXTS];
+
+export type FileKind = 'spreadsheet' | 'document';
+
+export function getFileKind(name: string): FileKind | null {
+  const lower = name.toLowerCase();
+  if (SPREADSHEET_EXTS.some((ext) => lower.endsWith(`.${ext}`))) return 'spreadsheet';
+  if (DOCUMENT_EXTS.some((ext) => lower.endsWith(`.${ext}`))) return 'document';
+  return null;
+}
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -85,7 +97,7 @@ export function isTauriRuntime(): boolean {
 export function isSupportedSpreadsheetName(name: string): boolean {
   const lower = name.toLowerCase();
   if (lower.startsWith('~$')) return false;
-  return SPREADSHEET_EXTS.some((ext) => lower.endsWith(`.${ext}`));
+  return ALL_SUPPORTED_EXTS.some((ext) => lower.endsWith(`.${ext}`));
 }
 
 export function extractFileName(fullPath: string): string {
@@ -128,8 +140,8 @@ export async function pickSpreadsheetFiles(multiple: boolean): Promise<LoadedFil
       directory: false,
       filters: [
         {
-          name: 'Excel / WPS Spreadsheets',
-          extensions: [...SPREADSHEET_EXTS, 'xls', 'xlsb'],
+          name: 'Office 文档与表格 / Office Documents & Spreadsheets',
+          extensions: [...ALL_SUPPORTED_EXTS, 'xls', 'xlsb', 'doc'],
         },
       ],
     });
@@ -146,7 +158,7 @@ export async function pickSpreadsheetFiles(multiple: boolean): Promise<LoadedFil
     const input = document.createElement('input');
     input.type = 'file';
     input.multiple = multiple;
-    input.accept = '.xlsx,.xlsm,.xltx,.xltm,.xls,.xlsb';
+    input.accept = '.xlsx,.xlsm,.xltx,.xltm,.xls,.xlsb,.docx,.docm,.dotx,.dotm,.doc';
     input.onchange = async () => {
       const files = Array.from(input.files ?? []);
       const loaded: LoadedFile[] = [];
@@ -217,12 +229,14 @@ export async function loadNativePaths(paths: string[]): Promise<LoadedFile[]> {
 }
 
 /**
- * Save binary workbook bytes to a new file (Save As dialog in Tauri; download in Web).
+ * Save binary Office bytes (spreadsheet or document) to a new file.
+ * Returns saved file path/name or null if user cancelled.
  */
-export async function saveWorkbookBytes(
+export async function saveOfficeBytes(
   bytes: Uint8Array,
   suggestedFileName: string,
   originalPath?: string,
+  options?: { document?: boolean },
 ): Promise<string | null> {
   if (isTauriRuntime()) {
     const defaultPath = originalPath
@@ -231,7 +245,12 @@ export async function saveWorkbookBytes(
     const ext = suggestedFileName.split('.').pop() ?? 'xlsx';
     const targetPath = await save({
       defaultPath,
-      filters: [{ name: 'Spreadsheet', extensions: [ext] }],
+      filters: [
+        {
+          name: options?.document ? 'Word / WPS Document' : 'Excel / WPS Spreadsheet',
+          extensions: [ext],
+        },
+      ],
     });
     if (!targetPath) return null;
     await writeFile(targetPath, bytes);
@@ -240,11 +259,24 @@ export async function saveWorkbookBytes(
 
   triggerBrowserDownload(
     new Blob([new Uint8Array(bytes)], {
-      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      type: options?.document
+        ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     }),
     suggestedFileName,
   );
   return suggestedFileName;
+}
+
+/**
+ * Save binary workbook bytes to a new file (Save As dialog in Tauri; download in Web).
+ */
+export async function saveWorkbookBytes(
+  bytes: Uint8Array,
+  suggestedFileName: string,
+  originalPath?: string,
+): Promise<string | null> {
+  return saveOfficeBytes(bytes, suggestedFileName, originalPath, { document: false });
 }
 
 /**
@@ -470,6 +502,129 @@ export async function liveInlineDeleteNames(
 
 export async function liveSaveWorkbook(hostProgId: string, workbookName: string): Promise<void> {
   return invoke<void>('live_save_workbook', { hostProgId, workbookName });
+}
+
+// ── Live Word / WPS Writer COM Bridge APIs ──────────────────────────────────
+
+export interface LiveWordDocInfo {
+  hostProgId: string;
+  hostLabel: string;
+  name: string;
+  fullName: string;
+  saved: boolean;
+  readOnly: boolean;
+  isActive: boolean;
+  bookmarkCount: number;
+}
+
+export interface LiveWordBookmarkItem {
+  name: string;
+  textPreview: string;
+  fullText: string;
+  pageNumber: number | null;
+  isEmpty: boolean;
+  isHidden: boolean;
+  isProtected: boolean;
+  isJunk: boolean;
+}
+
+export interface LiveWordRefItem {
+  sourceType: 'hyperlink' | 'ref' | 'pageref' | 'noteref' | 'hyperlinkField';
+  collectionIndex: number;
+  targetName: string;
+  instruction: string;
+  pageNumber: number | null;
+  matchStart: number;
+  matchEnd: number;
+}
+
+export interface LiveWordSnapshot {
+  document: LiveWordDocInfo;
+  bookmarks: LiveWordBookmarkItem[];
+  referencesByName: Record<string, LiveWordRefItem[]>;
+  danglingReferences: LiveWordRefItem[];
+}
+
+export interface LiveWordSelectionInfo {
+  textPreview: string;
+  isEmpty: boolean;
+  pageNumber: number | null;
+}
+
+export interface LiveWordEditResult {
+  updatedRefs: number;
+}
+
+export async function wordListDocuments(): Promise<LiveWordDocInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<LiveWordDocInfo[]>('word_list_documents');
+}
+
+export async function wordGetSnapshot(
+  hostProgId: string,
+  docName: string,
+): Promise<LiveWordSnapshot> {
+  return invoke<LiveWordSnapshot>('word_get_snapshot', { hostProgId, docName });
+}
+
+export async function wordGotoBookmark(
+  hostProgId: string,
+  docName: string,
+  name: string,
+): Promise<void> {
+  return invoke<void>('word_goto_bookmark', { hostProgId, docName, name });
+}
+
+export async function wordGotoReference(
+  hostProgId: string,
+  docName: string,
+  sourceType: string,
+  collectionIndex: number,
+): Promise<void> {
+  return invoke<void>('word_goto_reference', {
+    hostProgId,
+    docName,
+    sourceType,
+    collectionIndex,
+  });
+}
+
+export async function wordGetSelection(
+  hostProgId: string,
+  docName: string,
+): Promise<LiveWordSelectionInfo | null> {
+  return invoke<LiveWordSelectionInfo | null>('word_get_selection', { hostProgId, docName });
+}
+
+export async function wordAddBookmarkAtSelection(
+  hostProgId: string,
+  docName: string,
+  name: string,
+): Promise<void> {
+  return invoke<void>('word_add_bookmark_at_selection', { hostProgId, docName, name });
+}
+
+export async function wordEditBookmark(params: {
+  hostProgId: string;
+  docName: string;
+  oldName: string;
+  newName: string;
+  newText: string | null;
+  syncRefs: boolean;
+}): Promise<LiveWordEditResult> {
+  return invoke<LiveWordEditResult>('word_edit_bookmark', params);
+}
+
+export async function wordDeleteBookmarks(
+  hostProgId: string,
+  docName: string,
+  names: string[],
+): Promise<number> {
+  return invoke<number>('word_delete_bookmarks', { hostProgId, docName, names });
+}
+
+export async function wordSaveDocument(hostProgId: string, docName: string): Promise<void> {
+  return invoke<void>('word_save_document', { hostProgId, docName });
 }
 
 function triggerBrowserDownload(blob: Blob, fileName: string): void {

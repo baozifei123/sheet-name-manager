@@ -1,4 +1,5 @@
 mod live_com;
+mod live_word;
 
 use serde::Serialize;
 use std::io::Read;
@@ -9,8 +10,13 @@ use live_com::{
     LiveEditResult, LiveInlineDeleteResult, LiveReferenceScanResult, LiveSelectionInfo,
     LiveWorkbookInfo, LiveWorkbookSnapshot,
 };
+use live_word::{
+    LiveWordDocInfo, LiveWordEditResult, LiveWordSelectionInfo, LiveWordSnapshot,
+};
 
-const SUPPORTED_EXTS: &[&str] = &["xlsx", "xlsm", "xltx", "xltm", "xls", "xlsb"];
+const SUPPORTED_EXTS: &[&str] = &[
+    "xlsx", "xlsm", "xltx", "xltm", "xls", "xlsb", "docx", "docm", "dotx", "dotm", "doc",
+];
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -260,6 +266,85 @@ fn live_save_workbook(host_prog_id: String, workbook_name: String) -> Result<(),
     live_com::save_workbook(&host_prog_id, &workbook_name)
 }
 
+#[tauri::command]
+fn word_list_documents() -> Result<Vec<LiveWordDocInfo>, String> {
+    live_word::list_open_documents()
+}
+
+#[tauri::command]
+fn word_get_snapshot(host_prog_id: String, doc_name: String) -> Result<LiveWordSnapshot, String> {
+    live_word::get_document_snapshot(&host_prog_id, &doc_name)
+}
+
+#[tauri::command]
+fn word_goto_bookmark(
+    host_prog_id: String,
+    doc_name: String,
+    name: String,
+) -> Result<(), String> {
+    live_word::goto_bookmark(&host_prog_id, &doc_name, &name)
+}
+
+#[tauri::command]
+fn word_goto_reference(
+    host_prog_id: String,
+    doc_name: String,
+    source_type: String,
+    collection_index: i32,
+) -> Result<(), String> {
+    live_word::goto_reference(&host_prog_id, &doc_name, &source_type, collection_index)
+}
+
+#[tauri::command]
+fn word_get_selection(
+    host_prog_id: String,
+    doc_name: String,
+) -> Result<Option<LiveWordSelectionInfo>, String> {
+    live_word::get_selection(&host_prog_id, &doc_name)
+}
+
+#[tauri::command]
+fn word_add_bookmark_at_selection(
+    host_prog_id: String,
+    doc_name: String,
+    name: String,
+) -> Result<(), String> {
+    live_word::add_bookmark_at_selection(&host_prog_id, &doc_name, &name)
+}
+
+#[tauri::command]
+fn word_edit_bookmark(
+    host_prog_id: String,
+    doc_name: String,
+    old_name: String,
+    new_name: String,
+    new_text: Option<String>,
+    sync_refs: bool,
+) -> Result<LiveWordEditResult, String> {
+    live_word::edit_bookmark(
+        &host_prog_id,
+        &doc_name,
+        &old_name,
+        &new_name,
+        new_text.as_deref(),
+        sync_refs,
+    )
+}
+
+#[tauri::command]
+fn word_delete_bookmarks(
+    host_prog_id: String,
+    doc_name: String,
+    names: Vec<String>,
+) -> Result<usize, String> {
+    live_word::delete_bookmarks(&host_prog_id, &doc_name, &names)
+}
+
+#[tauri::command]
+fn word_save_document(host_prog_id: String, doc_name: String) -> Result<(), String> {
+    live_word::save_document(&host_prog_id, &doc_name)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -281,7 +366,16 @@ pub fn run() {
             live_edit_name,
             live_get_selection,
             live_inline_delete_names,
-            live_save_workbook
+            live_save_workbook,
+            word_list_documents,
+            word_get_snapshot,
+            word_goto_bookmark,
+            word_goto_reference,
+            word_get_selection,
+            word_add_bookmark_at_selection,
+            word_edit_bookmark,
+            word_delete_bookmarks,
+            word_save_document
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sheet Name Manager");

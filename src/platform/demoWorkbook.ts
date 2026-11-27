@@ -105,3 +105,111 @@ export function generateDemoWorkbookBytes(): Uint8Array {
     'xl/vbaProject.bin': new Uint8Array([0x56, 0x42, 0x41, 0x5f, 0x44, 0x45, 0x4d, 0x4f]),
   });
 }
+
+/**
+ * Generates a realistic demo .docm Word/WPS document containing protected _Toc bookmarks,
+ * junk _Hlk / OLE_LINK bookmarks, editable template slots, a cross-paragraph read-only bookmark,
+ * multi-run complex REF fields, header hyperlinks, and a dangling broken reference.
+ */
+export function generateDemoDocxBytes(): Uint8Array {
+  const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>
+  <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
+</Types>`;
+
+  const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`;
+
+  const docRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+</Relationships>`;
+
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:r><w:t>被审计单位：</w:t></w:r>
+      <w:bookmarkStart w:id="1" w:name="被审计单位"/>
+      <w:r><w:rPr><w:b/><w:color w:val="1F4E79"/></w:rPr><w:t>华星智能装备股份有限公司</w:t></w:r>
+      <w:bookmarkEnd w:id="1"/>
+    </w:p>
+    <w:p>
+      <w:r><w:t>报告签署日期：</w:t></w:r>
+      <w:bookmarkStart w:id="2" w:name="ReportDate"/>
+      <w:bookmarkEnd w:id="2"/>
+    </w:p>
+    <w:p>
+      <w:bookmarkStart w:id="3" w:name="_Toc2026001"/>
+      <w:r><w:t>一、审计意见</w:t></w:r>
+      <w:bookmarkEnd w:id="3"/>
+    </w:p>
+    <w:p>
+      <w:bookmarkStart w:id="4" w:name="_Hlk8812345"/>
+      <w:r><w:t>从其他报告复制时遗留的高亮临时书签正文。</w:t></w:r>
+      <w:bookmarkEnd w:id="4"/>
+    </w:p>
+    <w:p>
+      <w:bookmarkStart w:id="5" w:name="OLE_LINK1"/>
+      <w:r><w:t>从 Excel 粘贴汇总表残留的僵尸链接书签。</w:t></w:r>
+      <w:bookmarkEnd w:id="5"/>
+    </w:p>
+    <w:p>
+      <w:bookmarkStart w:id="6" w:name="跨段披露条款"/>
+      <w:r><w:t>第一段：本报告依据中国注册会计师审计准则编制。</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:t>第二段：管理层对财务报表公允反映负责。</w:t></w:r>
+      <w:bookmarkEnd w:id="6"/>
+    </w:p>
+    <w:p>
+      <w:hyperlink w:anchor="被审计单位"><w:r><w:t>跳转到被审计单位</w:t></w:r></w:hyperlink>
+      <w:fldSimple w:instr=" PAGEREF _Toc2026001 \\h "><w:r><w:t>1</w:t></w:r></w:fldSimple>
+      <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+      <w:r><w:instrText xml:space="preserve"> REF </w:instrText></w:r>
+      <w:r><w:instrText>被审计单位</w:instrText></w:r>
+      <w:r><w:instrText xml:space="preserve"> \\h </w:instrText></w:r>
+      <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+      <w:r><w:t>华星智能装备股份有限公司</w:t></w:r>
+      <w:r><w:fldChar w:fldCharType="end"/></w:r>
+      <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+      <w:r><w:instrText xml:space="preserve"> REF 已删除旧书签 \\h </w:instrText></w:r>
+      <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+      <w:r><w:t>错误!未找到引用源。</w:t></w:r>
+      <w:r><w:fldChar w:fldCharType="end"/></w:r>
+    </w:p>
+  </w:body>
+</w:document>`;
+
+  const header1Xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:p>
+    <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+    <w:r><w:instrText xml:space="preserve"> HYPERLINK \\l "被审计单位" </w:instrText></w:r>
+    <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+    <w:r><w:t>页眉客户链接</w:t></w:r>
+    <w:r><w:fldChar w:fldCharType="end"/></w:r>
+  </w:p>
+</w:hdr>`;
+
+  const settingsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:zoom w:percent="100"/></w:settings>`;
+
+  return zipSync({
+    '[Content_Types].xml': enc.encode(contentTypes),
+    '_rels/.rels': enc.encode(rootRels),
+    'word/_rels/document.xml.rels': enc.encode(docRels),
+    'word/document.xml': enc.encode(documentXml),
+    'word/header1.xml': enc.encode(header1Xml),
+    'word/settings.xml': enc.encode(settingsXml),
+    'word/styles.xml': enc.encode('<w:styles/>'),
+    'word/vbaProject.bin': new Uint8Array([0x56, 0x42, 0x41, 0x5f, 0x44, 0x4f, 0x43, 0x58]),
+  });
+}
