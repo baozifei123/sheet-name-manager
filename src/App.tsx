@@ -6,6 +6,7 @@ import {
   FileText,
   FolderOpen,
   Globe,
+  HelpCircle,
   Layers,
   Pin,
   PinOff,
@@ -23,6 +24,7 @@ import {
   type WorkbookAnalysis,
 } from './core';
 import { BatchWorkspace, type BatchWorkbookItem } from './components/BatchWorkspace';
+import { HelpModal } from './components/HelpModal';
 import { LiveWordWorkspace } from './components/LiveWordWorkspace';
 import { LiveWorkspace } from './components/LiveWorkspace';
 import { SingleDocWorkspace } from './components/SingleDocWorkspace';
@@ -106,6 +108,7 @@ export function App() {
   const [mode, setMode] = useState<AppMode>('single');
   const [liveHost, setLiveHost] = useState<LiveHostKind>('spreadsheet');
   const [pinned, setPinned] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const [singleTarget, setSingleTarget] = useState<SingleTarget | null>(null);
   const [batchItems, setBatchItems] = useState<BatchWorkbookItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -425,6 +428,15 @@ export function App() {
 
           <button
             type="button"
+            onClick={() => setShowHelp(true)}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
+          >
+            <HelpCircle className="h-3.5 w-3.5 text-amber-400" />
+            {t.helpBtn}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setLocale((l) => (l === 'zh' ? 'en' : 'zh'))}
             className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
           >
@@ -617,6 +629,11 @@ export function App() {
           </div>
         )}
       </main>
+
+      {/* Help / Quick Start Guide Modal */}
+      {showHelp && (
+        <HelpModal t={t} locale={locale} onClose={() => setShowHelp(false)} />
+      )}
 
       {/* Toast Notification */}
       {toast && (

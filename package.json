@@ -1,6 +1,6 @@
 {
   "name": "sheet-name-manager",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "表格名称管理器 — Excel / WPS 通用的离线无损名称管理器（体检清理、L1/L2 引用反查、安全重命名）",
   "type": "module",
@@ -13,7 +13,9 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
-    "bump": "node scripts/bump-version.mjs"
+    "bump": "node scripts/bump-version.mjs",
+    "docs:build": "node scripts/build-guide-docx.mjs",
+    "pack:release": "node scripts/pack-release.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.5.0",

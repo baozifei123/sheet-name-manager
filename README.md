@@ -45,21 +45,20 @@ pnpm tauri:build
 - 表格：`.xlsx`、`.xlsm`、`.xltx`、`.xltm`（老旧 `.xls`/`.xlsb` 可通过「实时联动」操作，离线模式给出明确提示）
 - 文档：`.docx`、`.docm`、`.dotx`、`.dotm`（老旧 `.doc` 可通过「实时联动」操作，离线模式给出明确提示）
 
-## 版本管理与发布
+## 版本管理与分发
 
 三处版本号（`package.json` / `src-tauri/Cargo.toml` / `src-tauri/tauri.conf.json`）通过脚本保持同步：
 
 ```bash
-pnpm bump 1.5.0        # 同步三处版本号（含 Cargo.lock）
-# 编辑 CHANGELOG.md 记录本版变化
-git add -A && git commit -m "chore(release): v1.5.0"
-git tag -a v1.5.0 -m "v1.5.0"
-git push --follow-tags
+pnpm bump 2.2.0                  # 同步版本号（含 Cargo.lock）
+pnpm docs:build                  # 更新生成 docs/使用说明书.docx 与 .pdf
+pnpm exec tauri build --no-bundle
+pnpm pack:release                # 生成带版本号 .exe 与便携分发 .zip（位于 release/）
+# 更新 CHANGELOG.md 后提交并打标签：
+git add -A && git commit -m "chore(release): v2.2.0"
+git tag -a v2.2.0 -m "v2.2.0" && git push origin main --follow-tags
 ```
 
-推送 `v*` 标签后，GitHub Actions 会自动运行全量测试、编译 Windows 可执行文件、
-生成 `SHA256SUMS.txt` 并发布到 [Releases](https://github.com/baozifei123/sheet-name-manager/releases)。
-
-- 分支策略：`main` 始终可发布；功能/修复走 `feat/*`、`fix/*`、`docs/*` 短分支。
-- 提交规范：[Conventional Commits](https://www.conventionalcommits.org/zh-hans/)。
-- 二进制文件（`.exe`、`release/`、`src-tauri/target/`）永不进入 Git 历史。
+- **国内微信/钉钉/网盘分发**：直接发送 `release/Office名称与书签管理器-vX.Y.Z-Windows便携版.zip`（内含带版本号 `.exe`、`使用说明书.pdf` 与首次放行指引，不会被聊天软件拦截改名）。
+- **公开长期归档**：推送 `v*` 标签后，GitHub Actions 自动构建并上传单文件 `.exe`、便携 `.zip` 与 `SHA256SUMS.txt` 到 [Releases](https://github.com/baozifei123/sheet-name-manager/releases)。
+- 详细面向办公用户的分步教程见 [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) 或直接下载 [`docs/使用说明书.pdf`](docs/使用说明书.pdf)。

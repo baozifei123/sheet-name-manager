@@ -144,6 +144,13 @@ export interface Translations {
   liveWordDocSelect: string;
   batchKindSheet: string;
   batchKindDoc: string;
+  helpBtn: string;
+  helpTitle: string;
+  helpSubtitle: string;
+  helpTabModes: string;
+  helpTabSheets: string;
+  helpTabDocs: string;
+  helpTabSafety: string;
   extLinksEmpty: string;
   extLinkOrphan: string;
   extLinkActive: string;
@@ -416,6 +423,13 @@ const zh: Translations = {
   liveWordDocSelect: '当前已打开的文档',
   batchKindSheet: '表格',
   batchKindDoc: '文档',
+  helpBtn: '使用说明',
+  helpTitle: '快速上手指南',
+  helpSubtitle: '3 分钟掌握 Excel / Word / WPS 名称与书签管理',
+  helpTabModes: '三大模式怎么选',
+  helpTabSheets: '表格高频用法',
+  helpTabDocs: '文档高频用法',
+  helpTabSafety: '安全与快捷键',
   extLinksEmpty: '当前工作簿未注册任何外部工作簿链接（externalLinks）',
   extLinkOrphan: '已孤立（保存时可根除）',
   extLinkActive: '仍有 {n} 处引用',
@@ -688,6 +702,13 @@ const en: Translations = {
   liveWordDocSelect: 'Open Documents',
   batchKindSheet: 'Sheet',
   batchKindDoc: 'Doc',
+  helpBtn: 'Guide',
+  helpTitle: 'Quick Start Guide',
+  helpSubtitle: 'Master Excel, Word & WPS Names and Bookmarks in 3 Minutes',
+  helpTabModes: '3 Modes',
+  helpTabSheets: 'Spreadsheets',
+  helpTabDocs: 'Documents',
+  helpTabSafety: 'Safety & Shortcuts',
   extLinksEmpty: 'No external workbook links registered in this file.',
   extLinkOrphan: 'Orphaned (auto-removable)',
   extLinkActive: '{n} active ref(s)',
