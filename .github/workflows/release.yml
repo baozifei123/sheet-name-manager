@@ -79,8 +79,8 @@ jobs:
           }
           @(
             "Office·WPS 名称书签助手 v$version — 首次启动提示",
-            "如 Windows 弹出“已保护你的电脑”蓝色提醒框，请点击「更多信息」→「仍要运行」（仅首次需要）。",
-            "详细教程见同目录《使用说明书》或在软件右上角点击「使用说明」。"
+            '如 Windows 弹出「已保护你的电脑」蓝色提醒框，请点击「更多信息」→「仍要运行」（仅首次需要）。',
+            '详细教程见同目录《使用说明书》或在软件右上角点击「使用说明」。'
           ) | Out-File -FilePath "$stageDir/双击打不开点这里看说明.txt" -Encoding utf8
 
           $zipName = "sheet-name-manager-v$version-win-x64-portable.zip"

@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [2.1.2] - 2026-11-27
+
+### Fixed
+
+- 修复 GitHub Actions Release 流水线中 PowerShell 双引号内嵌套中文弯引号导致打包步骤解析失败的问题（`v2.1.0`/`v2.1.1` 线上构建曾在此处中断）。
+
+### Changed
+
+- 正式以 **「Office·WPS 名称书签助手」**（Office & WPS Name & Bookmark Assistant）发布，完整包含 `v2.1.0` 内置使用说明/《使用说明书》PDF/DOCX 以及 `v2.1.1` 全仓更名与便携包命名升级（`Office-WPS名称书签助手-v2.1.2-Windows便携版.zip`）。
+
 ## [2.1.1] - 2026-11-27
 
 ### Changed
