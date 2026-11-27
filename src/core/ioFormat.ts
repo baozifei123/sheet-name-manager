@@ -287,7 +287,7 @@ export interface BatchCleanupReportItem {
  */
 export function buildBatchReportMarkdown(items: BatchCleanupReportItem[]): string {
   const lines: string[] = [
-    '# 表格名称管理器 — 批量清理报告 / Batch Cleanup Report',
+    '# Office·WPS 名称书签助手 — 批量清理报告 / Batch Cleanup Report',
     '',
     `Generated: ${new Date().toISOString()}`,
     '',

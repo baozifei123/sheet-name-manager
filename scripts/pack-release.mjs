@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Packages versioned portable Windows release artifacts into release/:
- *   1. release/Office名称与书签管理器-vX.Y.Z.exe
- *   2. release/Office名称与书签管理器-vX.Y.Z-Windows便携版.zip
+ *   1. release/Office-WPS名称书签助手-vX.Y.Z.exe
+ *   2. release/Office-WPS名称书签助手-vX.Y.Z-Windows便携版.zip
  *      (contains versioned .exe + 使用说明书.pdf/docx + 双击打不开点这里看说明.txt + SHA256SUMS.txt)
  *
  * Usage: pnpm pack:release
@@ -26,7 +26,7 @@ if (!fs.existsSync(srcExe)) {
 const releaseDir = path.join(root, 'release');
 fs.mkdirSync(releaseDir, { recursive: true });
 
-const exeName = `Office名称与书签管理器-v${version}.exe`;
+const exeName = `Office-WPS名称书签助手-v${version}.exe`;
 const versionedExePath = path.join(releaseDir, exeName);
 const exeBytes = fs.readFileSync(srcExe);
 fs.writeFileSync(versionedExePath, exeBytes);
@@ -35,7 +35,7 @@ const sha256 = crypto.createHash('sha256').update(exeBytes).digest('hex');
 const shaContent = `${sha256}  ${exeName}\r\n`;
 
 const smartScreenGuide = [
-  `Office 名称与书签管理器 v${version} — 首次启动与使用必看`,
+  `Office·WPS 名称书签助手 v${version} — 首次启动与使用必看`,
   '================================================================',
   '',
   '【1. 直接运行】',
@@ -59,7 +59,7 @@ const smartScreenGuide = [
   '',
 ].join('\r\n');
 
-const zipRoot = `Office名称与书签管理器-v${version}`;
+const zipRoot = `Office-WPS名称书签助手-v${version}`;
 const zipEntries = {
   [`${zipRoot}/${exeName}`]: new Uint8Array(exeBytes),
   [`${zipRoot}/双击打不开点这里看说明.txt`]: new TextEncoder().encode(smartScreenGuide),
@@ -75,7 +75,7 @@ if (fs.existsSync(pdfGuidePath)) {
 }
 
 const zipBytes = zipSync(zipEntries, { level: 6 });
-const zipName = `Office名称与书签管理器-v${version}-Windows便携版.zip`;
+const zipName = `Office-WPS名称书签助手-v${version}-Windows便携版.zip`;
 const zipPath = path.join(releaseDir, zipName);
 fs.writeFileSync(zipPath, zipBytes);
 

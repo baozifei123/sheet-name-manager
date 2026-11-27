@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-11-27
+
+### Changed
+
+- **产品更名为「Office·WPS 名称书签助手」（Office & WPS Name & Bookmark Assistant）**：
+  - 统一更新应用窗口标题、中英文界面主副标题、批量清理 Markdown 报告抬头及《使用说明书》（MD / DOCX / PDF），让 Microsoft Office 与 WPS 用户一眼看懂工具定位。
+  - 便携分发文件名同步更新为 `Office-WPS名称书签助手-v2.1.1.exe` 与 `Office-WPS名称书签助手-v2.1.1-Windows便携版.zip`（底层包标识与 GitHub Release ASCII 资产名保持兼容不变）。
+
 ## [2.1.0] - 2026-11-27
 
 ### Added

@@ -71,14 +71,14 @@ jobs:
           # Build portable ZIP bundle containing versioned exe + user guide + SmartScreen tip
           $stageDir = "release/stage/sheet-name-manager-v$version"
           New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
-          Copy-Item $dest "$stageDir/Office名称与书签管理器-v$version.exe"
+          Copy-Item $dest "$stageDir/Office-WPS名称书签助手-v$version.exe"
           if (Test-Path 'docs/使用说明书.pdf') {
             Copy-Item 'docs/使用说明书.pdf' "$stageDir/使用说明书.pdf"
           } elseif (Test-Path 'docs/使用说明书.docx') {
             Copy-Item 'docs/使用说明书.docx' "$stageDir/使用说明书.docx"
           }
           @(
-            "Office 名称与书签管理器 v$version — 首次启动提示",
+            "Office·WPS 名称书签助手 v$version — 首次启动提示",
             "如 Windows 弹出“已保护你的电脑”蓝色提醒框，请点击「更多信息」→「仍要运行」（仅首次需要）。",
             "详细教程见同目录《使用说明书》或在软件右上角点击「使用说明」。"
           ) | Out-File -FilePath "$stageDir/双击打不开点这里看说明.txt" -Encoding utf8

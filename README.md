@@ -1,4 +1,4 @@
-# Office 名称与书签管理器 / Office Name & Bookmark Manager
+# Office·WPS 名称书签助手 / Office & WPS Name & Bookmark Assistant
 
 [![CI](https://github.com/baozifei123/sheet-name-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/baozifei123/sheet-name-manager/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/baozifei123/sheet-name-manager)](https://github.com/baozifei123/sheet-name-manager/releases)
@@ -59,6 +59,6 @@ git add -A && git commit -m "chore(release): v2.2.0"
 git tag -a v2.2.0 -m "v2.2.0" && git push origin main --follow-tags
 ```
 
-- **国内微信/钉钉/网盘分发**：直接发送 `release/Office名称与书签管理器-vX.Y.Z-Windows便携版.zip`（内含带版本号 `.exe`、`使用说明书.pdf` 与首次放行指引，不会被聊天软件拦截改名）。
+- **国内微信/钉钉/网盘分发**：直接发送 `release/Office-WPS名称书签助手-vX.Y.Z-Windows便携版.zip`（内含带版本号 `.exe`、`使用说明书.pdf` 与首次放行指引，不会被聊天软件拦截改名）。
 - **公开长期归档**：推送 `v*` 标签后，GitHub Actions 自动构建并上传单文件 `.exe`、便携 `.zip` 与 `SHA256SUMS.txt` 到 [Releases](https://github.com/baozifei123/sheet-name-manager/releases)。
 - 详细面向办公用户的分步教程见 [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) 或直接下载 [`docs/使用说明书.pdf`](docs/使用说明书.pdf)。

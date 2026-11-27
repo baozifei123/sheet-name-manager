@@ -1,4 +1,4 @@
-# Office 名称与书签管理器 / Office Name & Bookmark Manager
+# Office·WPS 名称书签助手 / Office & WPS Name & Bookmark Assistant
 
 Domain vocabulary for inspecting, auditing, refactoring, filling, and cleaning Defined Names in Excel / WPS Spreadsheets and Bookmarks in Word / WPS Writer documents.
 

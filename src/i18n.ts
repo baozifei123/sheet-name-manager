@@ -280,8 +280,8 @@ export interface Translations {
 }
 
 const zh: Translations = {
-  appName: 'Office 名称与书签管理器',
-  appSubtitle: 'Excel / Word / WPS 通用离线无损 + 实时联动管理工具',
+  appName: 'Office·WPS 名称书签助手',
+  appSubtitle: '表格定义名称 & 文档书签 实时联动与批量清理',
   desktopBadge: '桌面版 · 本地运行',
   webBadge: '纯本地 · 零上传',
   modeSingle: '单文件管理',
@@ -559,7 +559,7 @@ const zh: Translations = {
 };
 
 const en: Translations = {
-  appName: 'Office Name & Bookmark Manager',
+  appName: 'Office & WPS Name & Bookmark Assistant',
   appSubtitle: 'Offline Lossless & Live Manager for Excel, Word & WPS',
   desktopBadge: 'Desktop · Local',
   webBadge: 'Local Only · Zero Upload',

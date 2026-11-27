@@ -219,7 +219,7 @@ tableCount++;
     command: 'set',
     path: `${tPath}/tr[1]/tc[1]`,
     props: {
-      text: `Office 名称与书签管理器（v${version}）— 使用说明书`,
+      text: `Office·WPS 名称书签助手（v${version}）— 使用说明书`,
       fill: '059669',
       color: 'FFFFFF',
       bold: 'true',

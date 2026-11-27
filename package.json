@@ -1,8 +1,8 @@
 {
   "name": "sheet-name-manager",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "private": true,
-  "description": "表格名称管理器 — Excel / WPS 通用的离线无损名称管理器（体检清理、L1/L2 引用反查、安全重命名）",
+  "description": "Office·WPS 名称书签助手 — Excel / Word / WPS 通用的离线无损 + 实时联动定义名称与文档书签管理工具",
   "type": "module",
   "scripts": {
     "dev": "vite",

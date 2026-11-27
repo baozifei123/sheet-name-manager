@@ -29,7 +29,7 @@ Package manager is `pnpm` (v10 in CI; Node 22). Rust crate lives in `src-tauri/`
 
 ## Architecture
 
-Sheet Name Manager (`Office 名称与书签管理器`) is a Tauri v2 + React 19 + TypeScript + Tailwind CSS v4 desktop app for inspecting, refactoring, filling, and cleaning Defined Names in Microsoft Excel / WPS Spreadsheets and Bookmarks in Microsoft Word / WPS Writer. Architectural decisions are recorded in `docs/adr/` (`0001`–`0003`) and canonical domain terms in `GLOSSARY.md`.
+Sheet Name Manager (`Office·WPS 名称书签助手`) is a Tauri v2 + React 19 + TypeScript + Tailwind CSS v4 desktop app for inspecting, refactoring, filling, and cleaning Defined Names in Microsoft Excel / WPS Spreadsheets and Bookmarks in Microsoft Word / WPS Writer. Architectural decisions are recorded in `docs/adr/` (`0001`–`0003`) and canonical domain terms in `GLOSSARY.md`.
 
 ### Dual-Engine Design (`docs/adr/0001`, `docs/adr/0002`, `docs/adr/0003`)
 

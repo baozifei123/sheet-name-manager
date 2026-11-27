@@ -1,7 +1,7 @@
 [package]
 name = "sheet-name-manager"
-version = "2.1.0"
-description = "表格名称管理器 — Excel / WPS 离线无损 + 实时联动名称管理器"
+version = "2.1.1"
+description = "Office·WPS 名称书签助手 — Excel / Word / WPS 离线无损 + 实时联动定义名称与书签管理工具"
 authors = ["Sheet Name Manager"]
 edition = "2021"
 
