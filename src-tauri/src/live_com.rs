@@ -396,11 +396,12 @@ pub fn format_inline_expression(refers_to: &str) -> String {
             paren_depth += 1;
         } else if ch == ')' {
             paren_depth = (paren_depth - 1).max(0);
-        } else if paren_depth == 0 && matches!(ch, '+' | '-' | '*' | '/' | '^' | '&' | '=' | '<' | '>' | ',') {
-            if !(i == 0 && (ch == '+' || ch == '-')) {
-                has_top_level_op = true;
-                break;
-            }
+        } else if paren_depth == 0
+            && matches!(ch, '+' | '-' | '*' | '/' | '^' | '&' | '=' | '<' | '>' | ',')
+            && !(i == 0 && (ch == '+' || ch == '-'))
+        {
+            has_top_level_op = true;
+            break;
         }
         i += 1;
     }
@@ -662,7 +663,7 @@ fn rewrite_formula_identifier_core(
                             (check_start, new_short_name.to_string())
                         };
 
-                        if replacement != &formula[rep_start..end] {
+                        if replacement != formula[rep_start..end] {
                             replacements.push((rep_start, end, replacement));
                         }
                     }
@@ -862,6 +863,7 @@ mod win_com {
         /// Bulk-read formulas from a Range.Formula VARIANT:
         /// - Single cell -> VT_BSTR -> vec![(1, 1, formula)]
         /// - Multi-cell area -> VT_ARRAY | VT_VARIANT (2D 1-based SAFEARRAY) -> vec![(relRow, relCol, formula)]
+        ///
         /// One single COM IPC reads tens of thousands of cells in milliseconds!
         fn extract_formula_grid(&self) -> Option<Vec<(i32, i32, String)>> {
             unsafe {
@@ -1670,6 +1672,8 @@ mod win_com {
         Ok(())
     }
 
+    // Mirrors the Tauri IPC command surface; splitting into a struct would only move the noise.
+    #[allow(clippy::too_many_arguments)]
     pub fn edit_name(
         host_prog_id: &str,
         workbook_name: &str,

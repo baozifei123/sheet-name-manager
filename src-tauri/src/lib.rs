@@ -211,6 +211,8 @@ fn live_add_name(
     )
 }
 
+// Mirrors the JS invoke payload one-to-one; a struct would add ceremony without benefit.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 fn live_edit_name(
     host_prog_id: String,
