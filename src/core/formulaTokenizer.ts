@@ -415,6 +415,48 @@ export interface NameRewriteSpec {
   scopeChanged?: boolean;
   oldLocalSheetId?: number | null;
   newLocalSheetId?: number | null;
+  /** When set, replaces the entire name reference (including any sheet qualifier) with this inlined expression */
+  inlineFormula?: string;
+}
+
+/**
+ * Format a defined name's RefersTo formula for safe inlining into another formula.
+ * Wraps compound expressions (with top-level binary operators like +, -, *, /, &, =, <, >, ,)
+ * in parentheses to preserve operator precedence, while keeping atomic ranges/literals/calls clean.
+ */
+export function formatInlineExpression(refersTo: string): string {
+  const trimmed = refersTo.trim();
+  const body = trimmed.startsWith('=') ? trimmed.slice(1).trim() : trimmed;
+  if (!body) return '""';
+
+  const tokens = tokenizeExcelFormula(body);
+  let parenDepth = 0;
+  let hasTopLevelOperator = false;
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok.type === 'operator') {
+      if (tok.value === '(') {
+        parenDepth++;
+      } else if (tok.value === ')') {
+        parenDepth = Math.max(0, parenDepth - 1);
+      } else if (
+        parenDepth === 0 &&
+        '+-*/^&=<>'.includes(tok.value)
+      ) {
+        // Ignore leading unary +/- at index 0
+        if (!(i === 0 && (tok.value === '+' || tok.value === '-'))) {
+          hasTopLevelOperator = true;
+          break;
+        }
+      } else if (parenDepth === 0 && tok.value === ',') {
+        hasTopLevelOperator = true;
+        break;
+      }
+    }
+  }
+
+  return hasTopLevelOperator ? `(${body})` : body;
 }
 
 export function formatExcelSheetPrefix(sheetName: string): string {
@@ -454,6 +496,18 @@ export function rewriteFormulaDefinedNames(
       typeof rawSpec === 'string' ? { newName: rawSpec } : rawSpec;
 
     const hasQualifier = hit.qualifierStart !== undefined;
+
+    // Inline Replacement: substitute entire reference (including any 'Sheet'! qualifier)
+    if (spec.inlineFormula !== undefined) {
+      const replaceStart = hasQualifier ? hit.qualifierStart! : hit.start;
+      const inlined = formatInlineExpression(spec.inlineFormula);
+      replacements.push({
+        start: replaceStart,
+        end: hit.end,
+        replacement: inlined,
+      });
+      continue;
+    }
 
     if (spec.scopeChanged && sheetIndexToName) {
       const nextScope = spec.newLocalSheetId ?? null;

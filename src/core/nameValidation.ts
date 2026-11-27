@@ -2,7 +2,7 @@
  * Validation rules for Excel / WPS Defined Names (OOXML ST_Xstring / Excel naming spec).
  */
 
-const BUILTIN_PREFIX = '_xlnm.';
+const BUILTIN_PREFIXES = ['_xlnm.', '_xlfn.', '_xlpm.', '_xlws.'];
 
 const RESERVED_SINGLE_NAMES = new Set(['c', 'r', 'true', 'false']);
 
@@ -35,7 +35,8 @@ export function isCellReferenceLike(name: string): boolean {
 }
 
 export function isBuiltInName(name: string): boolean {
-  return name.toLowerCase().startsWith(BUILTIN_PREFIX);
+  const lower = name.toLowerCase();
+  return BUILTIN_PREFIXES.some((p) => lower.startsWith(p));
 }
 
 export interface NameValidationResult {

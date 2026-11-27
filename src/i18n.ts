@@ -75,6 +75,11 @@ export interface Translations {
   smartCleanModalTitle: string;
   smartCleanMatchesCount: string;
   smartCleanApply: string;
+  inlineDeleteBtn: string;
+  inlineDeleteHint: string;
+  saveSummaryInlined: string;
+  liveNewFromSelection: string;
+  liveInlineDeleteSuccess: string;
   extLinksEmpty: string;
   extLinkOrphan: string;
   extLinkActive: string;
@@ -278,6 +283,11 @@ const zh: Translations = {
   smartCleanModalTitle: '智能清理配置与预览',
   smartCleanMatchesCount: '命中 {n} 个待清理名称',
   smartCleanApply: '移除命中项',
+  inlineDeleteBtn: '内联还原公式并删除（推荐）',
+  inlineDeleteHint: '将把公式中的名称自动替换回其指向的单元格区域或表达式（复合表达式自动加括号），再安全删除名称，避免产生 #NAME? 错误。',
+  saveSummaryInlined: '内联还原并删除',
+  liveNewFromSelection: '从当前选区新建',
+  liveInlineDeleteSuccess: '已内联还原 {formulas} 处公式并安全删除 {n} 个名称',
   extLinksEmpty: '当前工作簿未注册任何外部工作簿链接（externalLinks）',
   extLinkOrphan: '已孤立（保存时可根除）',
   extLinkActive: '仍有 {n} 处引用',
@@ -481,6 +491,11 @@ const en: Translations = {
   smartCleanModalTitle: 'Smart Cleanup Rules & Preview',
   smartCleanMatchesCount: '{n} name(s) matched for removal',
   smartCleanApply: 'Remove Matched',
+  inlineDeleteBtn: 'Inline into Formulas & Delete (Recommended)',
+  inlineDeleteHint: 'Substitutes each name back into consuming formulas (auto-parenthesizing compound expressions) before deleting, preventing #NAME? errors.',
+  saveSummaryInlined: 'Inlined & Removed',
+  liveNewFromSelection: 'New from Selection',
+  liveInlineDeleteSuccess: 'Inlined {formulas} formula(s) and safely deleted {n} name(s)',
   extLinksEmpty: 'No external workbook links registered in this file.',
   extLinkOrphan: 'Orphaned (auto-removable)',
   extLinkActive: '{n} active ref(s)',

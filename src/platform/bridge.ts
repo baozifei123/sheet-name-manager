@@ -59,6 +59,18 @@ export interface LiveEditResult {
   skippedArrayFormulas: number;
 }
 
+export interface LiveSelectionInfo {
+  sheetName: string;
+  address: string;
+  refersTo: string;
+}
+
+export interface LiveInlineDeleteResult {
+  deletedCount: number;
+  updatedFormulas: number;
+  skippedArrayFormulas: number;
+}
+
 interface SharedReadResponse {
   bytes: number[];
   isOpenInApp: boolean;
@@ -432,6 +444,28 @@ export async function liveEditName(params: {
   syncFormulas: boolean;
 }): Promise<LiveEditResult> {
   return invoke<LiveEditResult>('live_edit_name', params);
+}
+
+export async function liveGetSelection(
+  hostProgId: string,
+  workbookName: string,
+): Promise<LiveSelectionInfo | null> {
+  return invoke<LiveSelectionInfo | null>('live_get_selection', {
+    hostProgId,
+    workbookName,
+  });
+}
+
+export async function liveInlineDeleteNames(
+  hostProgId: string,
+  workbookName: string,
+  fullNames: string[],
+): Promise<LiveInlineDeleteResult> {
+  return invoke<LiveInlineDeleteResult>('live_inline_delete_names', {
+    hostProgId,
+    workbookName,
+    fullNames,
+  });
 }
 
 export async function liveSaveWorkbook(hostProgId: string, workbookName: string): Promise<void> {

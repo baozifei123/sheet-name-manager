@@ -538,6 +538,67 @@ describe('ooxmlParser & ooxmlWriter end-to-end', () => {
     // Sheet B: SheetA!LocalA stripped to LocalA; SheetA!MoveMe stripped to MoveMe (now local to Sheet B!)
     expect(outS2).toContain('<f>LocalA + MoveMe</f>');
   });
+
+  it('inlines referenced defined names safely with smart parenthesization before deleting them', () => {
+    const wbXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="利润表" sheetId="1" r:id="rId1"/>
+    <sheet name="Summary Sheet" sheetId="2" r:id="rId2"/>
+  </sheets>
+  <definedNames>
+    <definedName name="Revenue">'利润表'!$B$2:$B$10</definedName>
+    <definedName name="TotalCost">'利润表'!$C$2+'利润表'!$D$2</definedName>
+    <definedName name="LocalTax" localSheetId="1">0.06</definedName>
+  </definedNames>
+</workbook>`;
+    const wbRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+</Relationships>`;
+    const sheet1Xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1"><f>SUM(Revenue)</f></c>
+      <c r="B1"><f>2*TotalCost</f></c>
+      <c r="C1"><f>'Summary Sheet'!LocalTax*100</f></c>
+    </row>
+  </sheetData>
+</worksheet>`;
+    const sheet2Xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>`;
+
+    const bytes = zipSync({
+      'xl/workbook.xml': enc.encode(wbXml),
+      'xl/_rels/workbook.xml.rels': enc.encode(wbRels),
+      'xl/worksheets/sheet1.xml': enc.encode(sheet1Xml),
+      'xl/worksheets/sheet2.xml': enc.encode(sheet2Xml),
+    });
+
+    const analysis = analyzeWorkbook(bytes, 'inline-test.xlsx');
+    const inlineIds = analysis.names.map((n) => n.id);
+    const written = writeWorkbookChanges(bytes, {
+      drafts: [],
+      inlineDeletedIds: inlineIds,
+      removeOrphanExternalLinks: false,
+    });
+
+    expect(written.summary.inlinedCount).toBe(3);
+    expect(written.summary.removedCount).toBe(3);
+    expect(written.summary.rewrittenFormulaCount).toBe(3);
+    expect(written.summary.setFullCalcOnLoad).toBe(true);
+
+    const outFiles = unzipSync(written.bytes);
+    const outS1 = decodeUtf8(outFiles['xl/worksheets/sheet1.xml']);
+    // Atomic range stays clean without extra parens
+    expect(outS1).toContain("<f>SUM('利润表'!$B$2:$B$10)</f>");
+    // Compound expression gets wrapped in parens to preserve operator precedence!
+    expect(outS1).toContain("<f>2*('利润表'!$C$2+'利润表'!$D$2)</f>");
+    // Qualified sheet prefix stripped cleanly on inline
+    expect(outS1).toContain('<f>0.06*100</f>');
+  });
 });
 
 describe('ioFormat CSV/JSON export & import + batch reports', () => {

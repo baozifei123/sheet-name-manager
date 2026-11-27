@@ -99,6 +99,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
   onToast,
 }) => {
   const [drafts, setDrafts] = useState<DefinedNameDraft[]>(() => entriesToDrafts(analysis.names));
+  const [inlineDeletedIds, setInlineDeletedIds] = useState<Set<string>>(new Set());
   const [undoStack, setUndoStack] = useState<DefinedNameDraft[][]>([]);
   const [redoStack, setRedoStack] = useState<DefinedNameDraft[][]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -124,6 +125,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
   if (analysisKey !== prevKey) {
     setPrevKey(analysisKey);
     setDrafts(entriesToDrafts(analysis.names));
+    setInlineDeletedIds(new Set());
     setUndoStack([]);
     setRedoStack([]);
     setSelectedIds(new Set());
@@ -369,8 +371,15 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
     executeDelete(ids);
   };
 
-  const executeDelete = (ids: string[]) => {
+  const executeDelete = (ids: string[], inlineBeforeDelete = false) => {
     const idSet = new Set(ids);
+    if (inlineBeforeDelete) {
+      setInlineDeletedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of ids) next.add(id);
+        return next;
+      });
+    }
     commitDrafts((prev) => prev.filter((d) => !idSet.has(d.id)));
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -396,6 +405,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
     try {
       const res = writeWorkbookChanges(rawBytes, {
         drafts,
+        inlineDeletedIds: Array.from(inlineDeletedIds),
         removeOrphanExternalLinks: removeOrphanExtOnSave,
       });
       const suggested = buildCleanedFileName(analysis.fileName);
@@ -696,6 +706,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
               type="button"
               onClick={() => {
                 commitDrafts(() => entriesToDrafts(analysis.names));
+                setInlineDeletedIds(new Set());
                 setSelectedIds(new Set());
               }}
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
@@ -1358,8 +1369,16 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
           title={t.dangerDeleteTitle}
           tone="danger"
           confirmLabel={t.dangerDeleteConfirm}
+          secondaryAction={
+            pendingDeleteStats.referencedCount > 0 && pendingDeleteStats.builtInCount === 0
+              ? {
+                  label: t.inlineDeleteBtn,
+                  onClick: () => executeDelete(pendingDeleteIds, true),
+                }
+              : undefined
+          }
           onCancel={() => setPendingDeleteIds(null)}
-          onConfirm={() => executeDelete(pendingDeleteIds)}
+          onConfirm={() => executeDelete(pendingDeleteIds, false)}
         >
           {pendingDeleteStats.builtInCount > 0 && (
             <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-rose-800">
@@ -1367,8 +1386,13 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
             </div>
           )}
           {pendingDeleteStats.referencedCount > 0 && (
-            <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-amber-900">
-              {fmt(t.dangerDeleteReferenced, { n: pendingDeleteStats.referencedCount })}
+            <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-amber-900 space-y-1.5">
+              <div>{fmt(t.dangerDeleteReferenced, { n: pendingDeleteStats.referencedCount })}</div>
+              {pendingDeleteStats.builtInCount === 0 && (
+                <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded p-2">
+                  {t.inlineDeleteHint}
+                </div>
+              )}
             </div>
           )}
         </ConfirmDialog>
@@ -1422,6 +1446,12 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                 <span>{t.saveSummaryRenamed}</span>
                 <strong className="text-indigo-700">{diffStats.renamed}</strong>
               </div>
+              {inlineDeletedIds.size > 0 && (
+                <div className="col-span-2 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 flex justify-between text-emerald-900">
+                  <span>{t.saveSummaryInlined}</span>
+                  <strong>{inlineDeletedIds.size}</strong>
+                </div>
+              )}
             </div>
           ) : (
             <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-slate-600">

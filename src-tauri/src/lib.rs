@@ -6,7 +6,8 @@ use std::path::Path;
 use walkdir::WalkDir;
 
 use live_com::{
-    LiveEditResult, LiveReferenceScanResult, LiveWorkbookInfo, LiveWorkbookSnapshot,
+    LiveEditResult, LiveInlineDeleteResult, LiveReferenceScanResult, LiveSelectionInfo,
+    LiveWorkbookInfo, LiveWorkbookSnapshot,
 };
 
 const SUPPORTED_EXTS: &[&str] = &["xlsx", "xlsm", "xltx", "xltm", "xls", "xlsb"];
@@ -236,6 +237,23 @@ fn live_edit_name(
 }
 
 #[tauri::command]
+fn live_get_selection(
+    host_prog_id: String,
+    workbook_name: String,
+) -> Result<Option<LiveSelectionInfo>, String> {
+    live_com::get_selection(&host_prog_id, &workbook_name)
+}
+
+#[tauri::command]
+fn live_inline_delete_names(
+    host_prog_id: String,
+    workbook_name: String,
+    full_names: Vec<String>,
+) -> Result<LiveInlineDeleteResult, String> {
+    live_com::inline_delete_names(&host_prog_id, &workbook_name, &full_names)
+}
+
+#[tauri::command]
 fn live_save_workbook(host_prog_id: String, workbook_name: String) -> Result<(), String> {
     live_com::save_workbook(&host_prog_id, &workbook_name)
 }
@@ -259,6 +277,8 @@ pub fn run() {
             live_delete_names,
             live_add_name,
             live_edit_name,
+            live_get_selection,
+            live_inline_delete_names,
             live_save_workbook
         ])
         .run(tauri::generate_context!())

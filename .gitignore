@@ -1,6 +1,7 @@
 node_modules
 dist
 src-tauri/target
+release/
 .codegraph/
 .claude/settings.local.json
 *.local

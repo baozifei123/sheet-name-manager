@@ -503,6 +503,19 @@ export function writeWorkbookChanges(originalBytes: Uint8Array, plan: WritePlan)
 
   const removedCount = meta.rawDefinedNames.length - keptOriginalIds.size;
 
+  // Register Inline Replacement targets for deleted names requested to be inlined
+  const inlineSet = new Set(plan.inlineDeletedIds ?? []);
+  let inlinedCount = 0;
+  for (const orig of meta.rawDefinedNames) {
+    if (!keptOriginalIds.has(orig.id) && inlineSet.has(orig.id)) {
+      rewriteById.set(orig.id, {
+        newName: orig.name,
+        inlineFormula: orig.refersTo,
+      });
+      inlinedCount++;
+    }
+  }
+
   // Check for pivotTable warnings if any renamed target is used by a PivotTable
   const pivotWarnings: WriteSummary['pivotWarnings'] = [];
   if (rewriteById.size > 0) {
@@ -658,7 +671,11 @@ export function writeWorkbookChanges(originalBytes: Uint8Array, plan: WritePlan)
   }
 
   const shouldSetFullCalc =
-    renamedCount > 0 || rewrittenFormulaCount > 0 || remappedExternalLinkCount > 0 || modifiedCount > 0;
+    renamedCount > 0 ||
+    inlinedCount > 0 ||
+    rewrittenFormulaCount > 0 ||
+    remappedExternalLinkCount > 0 ||
+    modifiedCount > 0;
   if (shouldSetFullCalc) {
     workbookXml = ensureFullCalcOnLoad(workbookXml);
   }
@@ -675,6 +692,7 @@ export function writeWorkbookChanges(originalBytes: Uint8Array, plan: WritePlan)
       finalNameCount: workingDrafts.length,
       addedCount,
       removedCount,
+      inlinedCount,
       modifiedCount,
       renamedCount,
       rewrittenFormulaCount,

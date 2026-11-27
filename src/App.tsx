@@ -20,6 +20,7 @@ import { detectDefaultLocale, dictionaries, type Locale, type Translations } fro
 import {
   isSupportedSpreadsheetName,
   isTauriRuntime,
+  liveListWorkbooks,
   loadNativePaths,
   pickSpreadsheetFiles,
   pickSpreadsheetFolder,
@@ -79,6 +80,20 @@ export function App() {
     const timer = setTimeout(() => setToast(null), 5000);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  // Auto-detect open Excel/WPS workbooks on desktop startup -> jump straight into Live Link
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    liveListWorkbooks()
+      .then((list) => {
+        if (list.length > 0) {
+          setMode('live');
+        }
+      })
+      .catch(() => {
+        // Ignore if no spreadsheet app is open
+      });
+  }, []);
 
   const handleTogglePin = async () => {
     const next = !pinned;
@@ -250,6 +265,12 @@ export function App() {
             <h1 className="text-sm font-semibold tracking-tight">{t.appName}</h1>
             <span className="rounded-full bg-emerald-500/15 border border-emerald-400/30 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
               {isTauriRuntime() ? t.desktopBadge : t.webBadge}
+            </span>
+            <span
+              title="当前版本 / Current version"
+              className="rounded-full bg-slate-700/60 border border-slate-600 px-1.5 py-0.5 text-[10px] font-mono font-medium text-slate-300"
+            >
+              v{__APP_VERSION__}
             </span>
           </div>
         </div>

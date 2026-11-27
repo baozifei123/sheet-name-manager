@@ -149,6 +149,8 @@ export const DEFAULT_CLEANUP_RULE: CleanupRule = {
 
 export interface WritePlan {
   drafts: DefinedNameDraft[];
+  /** Original defined name IDs deleted with Inline Replacement (formulas expanded before deletion) */
+  inlineDeletedIds?: string[];
   removeOrphanExternalLinks: boolean;
 }
 
@@ -157,6 +159,7 @@ export interface WriteSummary {
   finalNameCount: number;
   addedCount: number;
   removedCount: number;
+  inlinedCount: number;
   modifiedCount: number;
   renamedCount: number;
   rewrittenFormulaCount: number;

@@ -31,9 +31,11 @@ import {
   liveAddName,
   liveDeleteNames,
   liveEditName,
+  liveGetSelection,
   liveGetSnapshot,
   liveGotoCell,
   liveGotoName,
+  liveInlineDeleteNames,
   liveListWorkbooks,
   liveSaveWorkbook,
   liveScanReferences,
@@ -84,6 +86,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   const [editModal, setEditModal] = useState<{
     mode: 'add' | 'edit';
     liveItem?: LiveNameItem;
+    prefillRefersTo?: string;
   } | null>(null);
   const [showBatchRename, setShowBatchRename] = useState(false);
   const [pendingDeleteNames, setPendingDeleteNames] = useState<string[] | null>(null);
@@ -328,20 +331,51 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     void executeDelete(fullNames);
   };
 
-  const executeDelete = async (fullNames: string[]) => {
+  const executeDelete = async (fullNames: string[], inlineBeforeDelete = false) => {
     if (!snapshot) return;
     try {
-      const deleted = await liveDeleteNames(
-        snapshot.workbook.hostProgId,
-        snapshot.workbook.name,
-        fullNames,
-      );
-      setPendingDeleteNames(null);
-      setShowSmartCleanModal(false);
-      onToast(fmt(t.liveDeleteSuccess, { n: deleted }), 'success');
+      if (inlineBeforeDelete) {
+        const res = await liveInlineDeleteNames(
+          snapshot.workbook.hostProgId,
+          snapshot.workbook.name,
+          fullNames,
+        );
+        setPendingDeleteNames(null);
+        setShowSmartCleanModal(false);
+        const arrayNote =
+          res.skippedArrayFormulas > 0
+            ? fmt(t.liveSkippedArrayNotice, { n: res.skippedArrayFormulas })
+            : '';
+        onToast(
+          `${fmt(t.liveInlineDeleteSuccess, {
+            formulas: res.updatedFormulas,
+            n: res.deletedCount,
+          })}${arrayNote}`,
+          'success',
+        );
+      } else {
+        const deleted = await liveDeleteNames(
+          snapshot.workbook.hostProgId,
+          snapshot.workbook.name,
+          fullNames,
+        );
+        setPendingDeleteNames(null);
+        setShowSmartCleanModal(false);
+        onToast(fmt(t.liveDeleteSuccess, { n: deleted }), 'success');
+      }
       await loadSnapshotFor(snapshot.workbook, true);
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleOpenAddFromSelection = async () => {
+    if (!snapshot) return;
+    try {
+      const sel = await liveGetSelection(snapshot.workbook.hostProgId, snapshot.workbook.name);
+      setEditModal({ mode: 'add', prefillRefersTo: sel?.refersTo });
+    } catch {
+      setEditModal({ mode: 'add' });
     }
   };
 
@@ -713,11 +747,11 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
 
           <button
             type="button"
-            onClick={() => setEditModal({ mode: 'add' })}
+            onClick={() => void handleOpenAddFromSelection()}
             className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
           >
             <Plus className="h-3.5 w-3.5" />
-            {t.addName}
+            {t.liveNewFromSelection}
           </button>
         </div>
       </div>
@@ -1067,7 +1101,17 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           initial={
             editModal.liveItem
               ? modalDrafts.find((d) => d.id === editModal.liveItem!.fullName)
-              : undefined
+              : editModal.prefillRefersTo
+                ? {
+                    id: '',
+                    name: '',
+                    refersTo: editModal.prefillRefersTo,
+                    localSheetId: null,
+                    hidden: false,
+                    comment: '',
+                    extraAttributes: {},
+                  }
+                : undefined
           }
           sheets={modalSheets}
           existingDrafts={modalDrafts}
@@ -1135,15 +1179,23 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         />
       )}
 
-      {/* High-risk delete confirmation */}
+      {/* High-risk delete confirmation (with Inline Replacement option!) */}
       {pendingDeleteNames && (
         <ConfirmDialog
           t={t}
           title={t.dangerDeleteTitle}
           tone="danger"
           confirmLabel={t.dangerDeleteConfirm}
+          secondaryAction={
+            pendingDeleteStats.referencedCount > 0 && pendingDeleteStats.builtInCount === 0
+              ? {
+                  label: t.inlineDeleteBtn,
+                  onClick: () => void executeDelete(pendingDeleteNames, true),
+                }
+              : undefined
+          }
           onCancel={() => setPendingDeleteNames(null)}
-          onConfirm={() => void executeDelete(pendingDeleteNames)}
+          onConfirm={() => void executeDelete(pendingDeleteNames, false)}
         >
           {pendingDeleteStats.builtInCount > 0 && (
             <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-rose-800">
@@ -1151,8 +1203,13 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             </div>
           )}
           {pendingDeleteStats.referencedCount > 0 && (
-            <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-amber-900">
-              {fmt(t.dangerDeleteReferenced, { n: pendingDeleteStats.referencedCount })}
+            <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-amber-900 space-y-1.5">
+              <div>{fmt(t.dangerDeleteReferenced, { n: pendingDeleteStats.referencedCount })}</div>
+              {pendingDeleteStats.builtInCount === 0 && (
+                <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded p-2">
+                  {t.inlineDeleteHint}
+                </div>
+              )}
             </div>
           )}
         </ConfirmDialog>

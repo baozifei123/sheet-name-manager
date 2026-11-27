@@ -7,6 +7,10 @@ interface ConfirmDialogProps {
   title: string;
   tone: 'danger' | 'primary';
   confirmLabel: string;
+  secondaryAction?: {
+    label: string;
+    onClick: () => void;
+  };
   onCancel: () => void;
   onConfirm: () => void;
   children: React.ReactNode;
@@ -17,6 +21,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   title,
   tone,
   confirmLabel,
+  secondaryAction,
   onCancel,
   onConfirm,
   children,
@@ -44,7 +49,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 
         <div className="p-5 text-xs text-slate-700 space-y-3">{children}</div>
 
-        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 bg-slate-50/70">
+        <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 bg-slate-50/70">
           <button
             type="button"
             onClick={onCancel}
@@ -52,6 +57,15 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           >
             {t.cancel}
           </button>
+          {secondaryAction && (
+            <button
+              type="button"
+              onClick={secondaryAction.onClick}
+              className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              {secondaryAction.label}
+            </button>
+          )}
           <button
             type="button"
             onClick={onConfirm}

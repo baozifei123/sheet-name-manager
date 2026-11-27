@@ -67,6 +67,22 @@ pub struct LiveEditResult {
     pub skipped_array_formulas: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveSelectionInfo {
+    pub sheet_name: String,
+    pub address: String,
+    pub refers_to: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveInlineDeleteResult {
+    pub deleted_count: usize,
+    pub updated_formulas: usize,
+    pub skipped_array_formulas: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct FormulaIdentifierHit {
     pub target_full_name: String,
@@ -328,6 +344,94 @@ pub fn find_identifiers_in_formula(
     hits
 }
 
+/// Format a RefersTo body for safe inline substitution into another formula.
+/// Wraps compound expressions (top-level +, -, *, /, ^, &, =, <, >, ,) in parentheses
+/// while keeping atomic cell ranges, constants, and single function calls clean.
+pub fn format_inline_expression(refers_to: &str) -> String {
+    let trimmed = refers_to.trim();
+    let body = trimmed.strip_prefix('=').unwrap_or(trimmed).trim();
+    if body.is_empty() {
+        return "\"\"".to_string();
+    }
+
+    let chars: Vec<char> = body.chars().collect();
+    let len = chars.len();
+    let mut i = 0;
+    let mut paren_depth: i32 = 0;
+    let mut has_top_level_op = false;
+
+    while i < len {
+        let ch = chars[i];
+        if ch == '"' {
+            i += 1;
+            while i < len {
+                if chars[i] == '"' {
+                    if i + 1 < len && chars[i + 1] == '"' {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if ch == '\'' {
+            i += 1;
+            while i < len {
+                if chars[i] == '\'' {
+                    if i + 1 < len && chars[i + 1] == '\'' {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if ch == '(' {
+            paren_depth += 1;
+        } else if ch == ')' {
+            paren_depth = (paren_depth - 1).max(0);
+        } else if paren_depth == 0 && matches!(ch, '+' | '-' | '*' | '/' | '^' | '&' | '=' | '<' | '>' | ',') {
+            if !(i == 0 && (ch == '+' || ch == '-')) {
+                has_top_level_op = true;
+                break;
+            }
+        }
+        i += 1;
+    }
+
+    if has_top_level_op {
+        format!("({body})")
+    } else {
+        body.to_string()
+    }
+}
+
+/// Replace occurrences of a defined name inside a formula with its inlined expression,
+/// always stripping any local sheet qualifier such as `'Sheet2'!LocalTax` or `Sheet1!GlobalTax`.
+pub fn rewrite_formula_identifier_inline(
+    formula: &str,
+    old_short_name: &str,
+    old_scope_sheet: Option<&str>,
+    inlined_expr: &str,
+    current_sheet: &str,
+) -> (String, usize) {
+    rewrite_formula_identifier_core(
+        formula,
+        old_short_name,
+        inlined_expr,
+        old_scope_sheet,
+        None,
+        current_sheet,
+        true,
+    )
+}
+
 /// Convert 1-based Excel column number (1 -> A, 26 -> Z, 27 -> AA) to column letters.
 pub fn col_to_letters(mut col: i32) -> String {
     let mut chars = Vec::new();
@@ -352,13 +456,33 @@ pub fn rewrite_formula_identifier(
     new_scope_sheet: Option<&str>,
     current_sheet: &str,
 ) -> (String, usize) {
+    rewrite_formula_identifier_core(
+        formula,
+        old_short_name,
+        new_short_name,
+        old_scope_sheet,
+        new_scope_sheet,
+        current_sheet,
+        false,
+    )
+}
+
+fn rewrite_formula_identifier_core(
+    formula: &str,
+    old_short_name: &str,
+    new_short_name: &str,
+    old_scope_sheet: Option<&str>,
+    new_scope_sheet: Option<&str>,
+    current_sheet: &str,
+    inline_mode: bool,
+) -> (String, usize) {
     let name_changed = old_short_name != new_short_name;
     let scope_changed = match (old_scope_sheet, new_scope_sheet) {
         (None, None) => false,
         (Some(a), Some(b)) => !a.eq_ignore_ascii_case(b),
         _ => true,
     };
-    if formula.is_empty() || (!name_changed && !scope_changed) {
+    if formula.is_empty() || (!inline_mode && !name_changed && !scope_changed) {
         return (formula.to_string(), 0);
     }
 
@@ -506,7 +630,14 @@ pub fn rewrite_formula_identifier(
                         (false, _, None) => true,
                     };
                     if scope_matches {
-                        let (rep_start, replacement) = if scope_changed {
+                        let (rep_start, replacement) = if inline_mode {
+                            let rep_start = if prev_non_ws_is_bang {
+                                prev_qualifier_start.unwrap_or(check_start)
+                            } else {
+                                check_start
+                            };
+                            (rep_start, new_short_name.to_string())
+                        } else if scope_changed {
                             let rep_start = if prev_non_ws_is_bang {
                                 prev_qualifier_start.unwrap_or(check_start)
                             } else {
@@ -1164,9 +1295,13 @@ mod win_com {
                 let comment = get_prop(&n_disp, "Comment").ok().and_then(|v| v.as_string()).unwrap_or_default();
 
                 let (scope_sheet, short_name) = split_com_name(&full_name, &sheets);
-                let is_built_in = short_name.to_ascii_lowercase().starts_with("_xlnm.")
+                let lower_short = short_name.to_ascii_lowercase();
+                let is_built_in = lower_short.starts_with("_xlnm.")
+                    || lower_short.starts_with("_xlfn.")
+                    || lower_short.starts_with("_xlpm.")
+                    || lower_short.starts_with("_xlws.")
                     || matches!(
-                        short_name.to_ascii_lowercase().as_str(),
+                        lower_short.as_str(),
                         "print_area"
                             | "print_titles"
                             | "_filterdatabase"
@@ -1724,6 +1859,212 @@ mod win_com {
         })
     }
 
+    pub fn get_selection(
+        host_prog_id: &str,
+        workbook_name: &str,
+    ) -> Result<Option<LiveSelectionInfo>, String> {
+        let _guard = ComGuard::init();
+        let (app, wb) = resolve_app_and_workbook(host_prog_id, workbook_name)?;
+        let Some(sel) = get_prop(&app, "Selection").ok().and_then(|v| v.as_dispatch()) else {
+            return Ok(None);
+        };
+        let Some(ws) = get_prop(&sel, "Worksheet").ok().and_then(|v| v.as_dispatch()) else {
+            return Ok(None);
+        };
+        let Some(sheet_name) = get_prop(&ws, "Name").ok().and_then(|v| v.as_string()) else {
+            return Ok(None);
+        };
+        // Verify selection belongs to the target workbook (fall back to ActiveSheet selection if same workbook)
+        if let Some(parent_wb) = get_prop(&ws, "Parent").ok().and_then(|v| v.as_dispatch()) {
+            let sel_wb_name = get_prop(&parent_wb, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
+            let target_wb_name = get_prop(&wb, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
+            if !sel_wb_name.eq_ignore_ascii_case(&target_wb_name) {
+                return Ok(None);
+            }
+        }
+        let Some(address) = get_indexed(
+            &sel,
+            "Address",
+            vec![SafeVariant::from_bool(true), SafeVariant::from_bool(true)],
+        )
+        .ok()
+        .and_then(|v| v.as_string()) else {
+            return Ok(None);
+        };
+        if address.is_empty() {
+            return Ok(None);
+        }
+        let prefix = format_sheet_prefix(&sheet_name);
+        let refers_to = address
+            .split(',')
+            .map(|part| format!("{prefix}!{}", part.trim()))
+            .collect::<Vec<_>>()
+            .join(",");
+
+        Ok(Some(LiveSelectionInfo {
+            sheet_name,
+            address,
+            refers_to,
+        }))
+    }
+
+    pub fn inline_delete_names(
+        host_prog_id: &str,
+        workbook_name: &str,
+        full_names: &[String],
+    ) -> Result<LiveInlineDeleteResult, String> {
+        let _guard = ComGuard::init();
+        let (app, wb) = resolve_app_and_workbook(host_prog_id, workbook_name)?;
+        let (sheets, all_names) = collect_sheets_and_names(&wb);
+        let _perf = AppPerfGuard::enter(&app);
+
+        let mut deleted_count = 0usize;
+        let mut updated_formulas = 0usize;
+        let mut skipped_array_formulas = 0usize;
+
+        for full in full_names {
+            let Some(target) = all_names
+                .iter()
+                .find(|n| n.full_name.eq_ignore_ascii_case(full))
+            else {
+                continue;
+            };
+
+            let inlined_expr = format_inline_expression(&target.refers_to);
+
+            // 1. Inline inside other defined names
+            if let Some(names_col) = get_prop(&wb, "Names").ok().and_then(|v| v.as_dispatch()) {
+                let n_count = get_prop(&names_col, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+                for i in 1..=n_count {
+                    if let Some(other) = get_indexed(&names_col, "Item", vec![SafeVariant::from_i32(i)])
+                        .ok()
+                        .and_then(|v| v.as_dispatch())
+                    {
+                        let other_name = get_prop(&other, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
+                        if other_name.eq_ignore_ascii_case(&target.full_name) {
+                            continue;
+                        }
+                        let (other_scope, _) = split_com_name(&other_name, &sheets);
+                        if let Some(raw_f) = get_prop(&other, "RefersTo").ok().and_then(|v| v.as_string()) {
+                            let body = raw_f.strip_prefix('=').unwrap_or(&raw_f);
+                            let (rewritten, count) = rewrite_formula_identifier_inline(
+                                body,
+                                &target.short_name,
+                                target.scope_sheet.as_deref(),
+                                &inlined_expr,
+                                other_scope.as_deref().unwrap_or(""),
+                            );
+                            if count > 0 {
+                                let _ = put_prop(
+                                    &other,
+                                    "RefersTo",
+                                    SafeVariant::from_str(&format!("={rewritten}")),
+                                );
+                                updated_formulas += count;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Inline inside worksheet formula cells via SAFEARRAY
+            if let Some(ws_col) = get_prop(&wb, "Worksheets").ok().and_then(|v| v.as_dispatch()) {
+                let ws_count = get_prop(&ws_col, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+                for i in 1..=ws_count {
+                    let Some(ws) = get_indexed(&ws_col, "Item", vec![SafeVariant::from_i32(i)])
+                        .ok()
+                        .and_then(|v| v.as_dispatch())
+                    else {
+                        continue;
+                    };
+                    let ws_name = get_prop(&ws, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
+                    let Some(used) = get_prop(&ws, "UsedRange").ok().and_then(|v| v.as_dispatch()) else {
+                        continue;
+                    };
+                    let Ok(formula_cells_var) = call_method(
+                        &used,
+                        "SpecialCells",
+                        vec![SafeVariant::from_i32(XL_CELL_TYPE_FORMULAS)],
+                    ) else {
+                        continue;
+                    };
+                    let Some(formula_cells) = formula_cells_var.as_dispatch() else {
+                        continue;
+                    };
+                    let Some(areas) = get_prop(&formula_cells, "Areas").ok().and_then(|v| v.as_dispatch()) else {
+                        continue;
+                    };
+                    let area_count = get_prop(&areas, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+                    for a in 1..=area_count {
+                        let Some(area) = get_indexed(&areas, "Item", vec![SafeVariant::from_i32(a)])
+                            .ok()
+                            .and_then(|v| v.as_dispatch())
+                        else {
+                            continue;
+                        };
+                        if let Some(grid) = get_prop(&area, "Formula").ok().and_then(|v| v.extract_formula_grid()) {
+                            for (rel_r, rel_c, raw_f) in grid {
+                                if !raw_f.starts_with('=') {
+                                    continue;
+                                }
+                                let (rewritten, count) = rewrite_formula_identifier_inline(
+                                    &raw_f[1..],
+                                    &target.short_name,
+                                    target.scope_sheet.as_deref(),
+                                    &inlined_expr,
+                                    &ws_name,
+                                );
+                                if count == 0 {
+                                    continue;
+                                }
+                                let Some(cell) = get_indexed(
+                                    &area,
+                                    "Cells",
+                                    vec![SafeVariant::from_i32(rel_r), SafeVariant::from_i32(rel_c)],
+                                )
+                                .ok()
+                                .and_then(|v| v.as_dispatch())
+                                else {
+                                    continue;
+                                };
+                                let has_array = get_prop(&cell, "HasArray")
+                                    .ok()
+                                    .and_then(|v| v.as_bool())
+                                    .unwrap_or(false);
+                                if has_array {
+                                    skipped_array_formulas += 1;
+                                    continue;
+                                }
+                                if put_prop(
+                                    &cell,
+                                    "Formula",
+                                    SafeVariant::from_str(&format!("={rewritten}")),
+                                )
+                                .is_ok()
+                                {
+                                    updated_formulas += count;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Delete the defined name object
+            if let Ok(obj) = find_name_object(&wb, full) {
+                if call_method(&obj, "Delete", vec![]).is_ok() {
+                    deleted_count += 1;
+                }
+            }
+        }
+
+        Ok(LiveInlineDeleteResult {
+            deleted_count,
+            updated_formulas,
+            skipped_array_formulas,
+        })
+    }
+
     pub fn save_workbook(host_prog_id: &str, workbook_name: &str) -> Result<(), String> {
         let _guard = ComGuard::init();
         let (_app, wb) = resolve_app_and_workbook(host_prog_id, workbook_name)?;
@@ -1734,8 +2075,8 @@ mod win_com {
 
 #[cfg(windows)]
 pub use win_com::{
-    add_name, delete_names, edit_name, get_workbook_snapshot, goto_cell, goto_name,
-    list_open_workbooks, save_workbook, scan_references, set_names_visible,
+    add_name, delete_names, edit_name, get_selection, get_workbook_snapshot, goto_cell, goto_name,
+    inline_delete_names, list_open_workbooks, save_workbook, scan_references, set_names_visible,
 };
 
 #[cfg(not(windows))]
@@ -1782,6 +2123,18 @@ pub fn edit_name(
     _c: &str,
     _sf: bool,
 ) -> Result<LiveEditResult, String> {
+    Err("Live Excel/WPS COM link is only available on Windows.".into())
+}
+#[cfg(not(windows))]
+pub fn get_selection(_h: &str, _w: &str) -> Result<Option<LiveSelectionInfo>, String> {
+    Err("Live Excel/WPS COM link is only available on Windows.".into())
+}
+#[cfg(not(windows))]
+pub fn inline_delete_names(
+    _h: &str,
+    _w: &str,
+    _f: &[String],
+) -> Result<LiveInlineDeleteResult, String> {
     Err("Live Excel/WPS COM link is only available on Windows.".into())
 }
 #[cfg(not(windows))]
@@ -1863,6 +2216,24 @@ mod tests {
         assert_eq!(col_to_letters(26), "Z");
         assert_eq!(col_to_letters(27), "AA");
         assert_eq!(col_to_letters(703), "AAA");
+
+        assert_eq!(
+            format_inline_expression("'利润表'!$B$2:$B$10"),
+            "'利润表'!$B$2:$B$10"
+        );
+        assert_eq!(format_inline_expression("A1+B1"), "(A1+B1)");
+        let (inlined_formula, inlined_count) = rewrite_formula_identifier_inline(
+            "2*TotalCost + '利润表'!TotalCost",
+            "TotalCost",
+            None,
+            &format_inline_expression("'利润表'!$C$2+'利润表'!$D$2"),
+            "利润表",
+        );
+        assert_eq!(inlined_count, 2);
+        assert_eq!(
+            inlined_formula,
+            "2*('利润表'!$C$2+'利润表'!$D$2) + ('利润表'!$C$2+'利润表'!$D$2)"
+        );
     }
 
     #[test]
@@ -1881,5 +2252,126 @@ mod tests {
         assert_eq!(hits.len(), 1);
         // UTF-16 code units: "SUM(" is 4, "营业收入" is 4 -> [4, 8)
         assert_eq!((hits[0].start, hits[0].end), (4, 8));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn wps_live_e2e_smoke_test() {
+        let test_path = std::env::var("SNM_SMOKE_XLSX")
+            .expect("Set SNM_SMOKE_XLSX to a temporary .xlsx path before running smoke test");
+        let wbs = list_open_workbooks().expect("list_open_workbooks failed");
+        println!("Open workbooks detected: {:?}", wbs);
+        let wb = wbs
+            .iter()
+            .find(|w| {
+                w.full_name.eq_ignore_ascii_case(&test_path)
+                    || test_path.to_lowercase().ends_with(&w.name.to_lowercase())
+            })
+            .expect("Smoke test workbook not found in running WPS/Excel");
+
+        let snap = get_workbook_snapshot(&wb.host_prog_id, &wb.name)
+            .expect("get_workbook_snapshot failed");
+        println!("Sheets: {:?}, Names count: {}", snap.sheets, snap.names.len());
+        assert!(snap.sheets.iter().any(|s| s == "利润表"));
+        assert!(snap.names.iter().any(|n| n.short_name == "Revenue"));
+        assert!(snap.names.iter().any(|n| n.short_name == "HiddenTag" && n.hidden));
+
+        let refs = scan_references(&wb.host_prog_id, &wb.name).expect("scan_references failed");
+        println!(
+            "Scanned formula cells: {}, refs: {:?}",
+            refs.scanned_formula_cells, refs.references_by_name
+        );
+        let rev_refs = refs
+            .references_by_name
+            .get("Revenue")
+            .expect("Revenue entry missing");
+        assert!(!rev_refs.is_empty(), "Expected live references for Revenue");
+
+        let sel = get_selection(&wb.host_prog_id, &wb.name).expect("get_selection failed");
+        println!("Current selection: {:?}", sel);
+
+        add_name(
+            &wb.host_prog_id,
+            &wb.name,
+            "AddedLiveName",
+            "'利润表'!$A$1:$A$3",
+            None,
+            false,
+            "smoke",
+        )
+        .expect("add_name failed");
+
+        let edit_res = edit_name(
+            &wb.host_prog_id,
+            &wb.name,
+            "Revenue",
+            "NetRevenue",
+            "'利润表'!$B$2:$B$5",
+            None,
+            false,
+            "renamed",
+            true,
+        )
+        .expect("edit_name rename failed");
+        println!("Rename result (WPS auto-syncs Name.Name natively): {:?}", edit_res);
+
+        // Verify live formula in E2 now references NetRevenue (whether updated natively by WPS or by our fallback)
+        let refs_after_rename =
+            scan_references(&wb.host_prog_id, &wb.name).expect("scan after rename failed");
+        let net_rev_refs = refs_after_rename
+            .references_by_name
+            .get("NetRevenue")
+            .expect("NetRevenue refs missing after rename");
+        println!("Refs for NetRevenue after rename: {:?}", net_rev_refs);
+        assert!(
+            net_rev_refs.iter().any(|r| r.location == "E2" && r.formula == "SUM(NetRevenue)"),
+            "Expected E2 formula to become SUM(NetRevenue)"
+        );
+
+        // Verify scope move (Workbook -> Worksheet '利润表')
+        let scope_res = edit_name(
+            &wb.host_prog_id,
+            &wb.name,
+            "NetRevenue",
+            "LocalRevenue",
+            "'利润表'!$B$2:$B$5",
+            Some("利润表"),
+            false,
+            "moved scope",
+            true,
+        )
+        .expect("scope move edit_name failed");
+        println!("Scope move result: {:?}", scope_res);
+        assert!(
+            scope_res.updated_formulas >= 1,
+            "Expected >=1 rewritten formula on cross-scope move"
+        );
+
+        let inline_res = inline_delete_names(
+            &wb.host_prog_id,
+            &wb.name,
+            &["TotalCost".to_string()],
+        )
+        .expect("inline_delete_names failed");
+        println!("Inline delete result: {:?}", inline_res);
+        assert_eq!(inline_res.deleted_count, 1);
+        assert!(inline_res.updated_formulas >= 1);
+
+        let snap_after = get_workbook_snapshot(&wb.host_prog_id, &wb.name)
+            .expect("snapshot after edits failed");
+        assert!(snap_after
+            .names
+            .iter()
+            .any(|n| n.short_name == "LocalRevenue" && n.scope_sheet.as_deref() == Some("利润表")));
+        assert!(snap_after.names.iter().any(|n| n.short_name == "AddedLiveName"));
+        assert!(!snap_after.names.iter().any(|n| n.short_name == "TotalCost"));
+        // Verify WPS internal _xlfn.* name is safely flagged as built-in!
+        for n in &snap_after.names {
+            if n.short_name.to_ascii_lowercase().starts_with("_xlfn.") {
+                assert!(n.is_built_in, "_xlfn.* internal name must be protected as built-in");
+            }
+        }
+        println!("WPS 12.1 live COM smoke test PASSED completely!");
     }
 }
