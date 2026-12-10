@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Crosshair,
@@ -49,9 +49,17 @@ import { BatchRenameModal } from './BatchRenameModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { NameEditModal } from './NameEditModal';
 import { SmartCleanModal } from './SmartCleanModal';
+import { CopyButton } from './shared/CopyButton';
+import {
+  SortableTh,
+  nextSortState,
+  useTableVirtualizer,
+  type SortState,
+} from './shared/VirtualTableSupport';
 
 interface LiveWorkspaceProps {
   t: Translations;
+  isActiveView?: boolean;
   onOpenOfflinePath: (filePath: string) => void;
   onToast: (message: string, tone?: 'success' | 'info' | 'error') => void;
 }
@@ -67,6 +75,7 @@ interface EnrichedLiveRow {
 
 export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   t,
+  isActiveView = true,
   onOpenOfflinePath,
   onToast,
 }) => {
@@ -74,6 +83,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   const [selectedKey, setSelectedKey] = useState<string>('');
   const [snapshot, setSnapshot] = useState<LiveWorkbookSnapshot | null>(null);
   const [refsByName, setRefsByName] = useState<Record<string, LiveReferenceItem[]> | null>(null);
+  const [refsState, setRefsState] = useState<'unscanned' | 'fresh' | 'stale'>('unscanned');
   const [loading, setLoading] = useState(false);
   const [scanningRefs, setScanningRefs] = useState(false);
 
@@ -90,19 +100,24 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   } | null>(null);
   const [showBatchRename, setShowBatchRename] = useState(false);
   const [pendingDeleteNames, setPendingDeleteNames] = useState<string[] | null>(null);
+  const [unscannedDeleteNames, setUnscannedDeleteNames] = useState<string[] | null>(null);
   const [showSmartCleanModal, setShowSmartCleanModal] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const makeWbKey = (wb: LiveWorkbookInfo) => `${wb.hostProgId}::${wb.name}`;
 
   const loadSnapshotFor = useCallback(
-    async (wb: LiveWorkbookInfo, resetRefs = true) => {
+    async (wb: LiveWorkbookInfo, refAction: 'keep' | 'stale' | 'reset' = 'reset') => {
       setLoading(true);
       try {
         const snap = await liveGetSnapshot(wb.hostProgId, wb.name);
         setSnapshot(snap);
         setSelectedFullNames(new Set());
-        if (resetRefs) {
+        if (refAction === 'reset') {
           setRefsByName(null);
+          setRefsState('unscanned');
+        } else if (refAction === 'stale') {
+          setRefsState((prev) => (prev === 'fresh' ? 'stale' : prev));
         }
         setActiveFullName((prev) =>
           prev && snap.names.some((n) => n.fullName === prev)
@@ -129,6 +144,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           setSelectedKey('');
           setSnapshot(null);
           setRefsByName(null);
+          setRefsState('unscanned');
           setActiveFullName(null);
           return;
         }
@@ -139,6 +155,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         const snap = await liveGetSnapshot(found.hostProgId, found.name);
         setSnapshot(snap);
         setRefsByName(null);
+        setRefsState('unscanned');
         setSelectedFullNames(new Set());
         setActiveFullName(snap.names[0]?.fullName ?? null);
       } catch (err) {
@@ -155,18 +172,25 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleScanRefs = async () => {
-    if (!snapshot) return;
+  const runLiveScan = useCallback(async (): Promise<Record<string, LiveReferenceItem[]> | null> => {
+    if (!snapshot) return null;
     setScanningRefs(true);
     try {
       const res = await liveScanReferences(snapshot.workbook.hostProgId, snapshot.workbook.name);
       setRefsByName(res.referencesByName);
+      setRefsState('fresh');
       onToast(fmt(t.liveScanRefsDone, { cells: res.scannedFormulaCells }), 'success');
+      return res.referencesByName;
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
     } finally {
       setScanningRefs(false);
     }
+  }, [snapshot, onToast, t.liveScanRefsDone]);
+
+  const handleScanRefs = async () => {
+    await runLiveScan();
   };
 
   const enrichedRows: EnrichedLiveRow[] = useMemo(() => {
@@ -217,6 +241,9 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     return counts;
   }, [enrichedRows]);
 
+  const [sort, setSort] = useState<SortState<'name' | 'scope' | 'refs' | 'status'> | null>(null);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+
   const filteredRows = useMemo(() => {
     let list = enrichedRows;
     if (filter !== 'all') {
@@ -231,7 +258,8 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             (r) =>
               re.test(r.item.shortName) ||
               re.test(r.item.refersTo) ||
-              re.test(r.item.comment),
+              re.test(r.item.comment) ||
+              re.test(r.scopeLabel),
           );
         } catch {
           return [];
@@ -247,8 +275,39 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         );
       }
     }
+    if (sort) {
+      const dir = sort.dir === 'asc' ? 1 : -1;
+      list = [...list].sort((a, b) => {
+        switch (sort.key) {
+          case 'name':
+            return a.item.shortName.localeCompare(b.item.shortName) * dir;
+          case 'scope':
+            return a.scopeLabel.localeCompare(b.scopeLabel) * dir;
+          case 'refs':
+            return ((a.references?.length ?? -1) - (b.references?.length ?? -1)) * dir;
+          case 'status':
+            return (a.categories.length - b.categories.length) * dir;
+        }
+      });
+    }
     return list;
-  }, [enrichedRows, filter, search, regexMode]);
+  }, [enrichedRows, filter, search, regexMode, sort]);
+
+  const regexInvalid = useMemo(() => {
+    if (!regexMode || !search.trim()) return false;
+    try {
+      new RegExp(search.trim(), 'i');
+      return false;
+    } catch {
+      return true;
+    }
+  }, [regexMode, search]);
+
+  const { virtualItems, paddingTop, paddingBottom } = useTableVirtualizer(
+    filteredRows.length,
+    tableScrollRef,
+    42,
+  );
 
   const activeRow = useMemo(
     () => enrichedRows.find((r) => r.item.fullName === activeFullName) ?? null,
@@ -313,22 +372,48 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         fullNames,
         visible,
       );
-      await loadSnapshotFor(snapshot.workbook, false);
+      await loadSnapshotFor(snapshot.workbook, 'keep');
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), 'error');
     }
   };
 
-  const requestDelete = (fullNames: string[]) => {
+  const evaluateDeleteWithRefs = (
+    fullNames: string[],
+    freshRefs?: Record<string, LiveReferenceItem[]> | null,
+  ) => {
     if (!snapshot || fullNames.length === 0) return;
     const rows = enrichedRows.filter((r) => fullNames.includes(r.item.fullName));
     const hasBuiltIn = rows.some((r) => r.item.isBuiltIn);
-    const hasReferenced = rows.some((r) => (r.references?.length ?? 0) > 0);
+    const hasReferenced = rows.some((r) => {
+      const refs = freshRefs ? (freshRefs[r.item.fullName] ?? []) : r.references;
+      return (refs?.length ?? 0) > 0;
+    });
     if (hasBuiltIn || hasReferenced) {
       setPendingDeleteNames(fullNames);
       return;
     }
     void executeDelete(fullNames);
+  };
+
+  const requestDelete = (fullNames: string[]) => {
+    if (!snapshot || fullNames.length === 0) return;
+    // Safety gate: never silently treat unscanned/stale references as 0 before deleting!
+    if (refsState !== 'fresh') {
+      setUnscannedDeleteNames(fullNames);
+      return;
+    }
+    evaluateDeleteWithRefs(fullNames);
+  };
+
+  const handleScanBeforeDelete = async () => {
+    if (!unscannedDeleteNames) return;
+    const targets = unscannedDeleteNames;
+    setUnscannedDeleteNames(null);
+    onToast(t.liveAutoScanningNotice, 'info');
+    const freshRefs = await runLiveScan();
+    if (!freshRefs) return;
+    evaluateDeleteWithRefs(targets, freshRefs);
   };
 
   const executeDelete = async (fullNames: string[], inlineBeforeDelete = false) => {
@@ -341,6 +426,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           fullNames,
         );
         setPendingDeleteNames(null);
+        setUnscannedDeleteNames(null);
         setShowSmartCleanModal(false);
         const arrayNote =
           res.skippedArrayFormulas > 0
@@ -360,10 +446,11 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           fullNames,
         );
         setPendingDeleteNames(null);
+        setUnscannedDeleteNames(null);
         setShowSmartCleanModal(false);
         onToast(fmt(t.liveDeleteSuccess, { n: deleted }), 'success');
       }
-      await loadSnapshotFor(snapshot.workbook, true);
+      await loadSnapshotFor(snapshot.workbook, 'stale');
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), 'error');
     }
@@ -379,16 +466,81 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     }
   };
 
-  const handleSmartClean = () => {
+  const handleSmartClean = async () => {
+    if (!snapshot) return;
+    // Safety gate: ensure fresh reference counts before Smart Clean so "Protect referenced names" works!
+    if (refsState !== 'fresh') {
+      onToast(t.liveAutoScanningNotice, 'info');
+      await runLiveScan();
+    }
     setShowSmartCleanModal(true);
   };
+
+  // Keyboard shortcuts scoped to active view
+  useEffect(() => {
+    if (!isActiveView || !snapshot) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT';
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+      if (e.key === 'F5') {
+        e.preventDefault();
+        void refreshAll();
+        return;
+      }
+      if (
+        inInput ||
+        editModal ||
+        showBatchRename ||
+        pendingDeleteNames ||
+        unscannedDeleteNames ||
+        showSmartCleanModal
+      ) {
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (filteredRows.length === 0) return;
+        e.preventDefault();
+        const curIdx = filteredRows.findIndex((r) => r.item.fullName === activeFullName);
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? Math.min(filteredRows.length - 1, curIdx + 1)
+            : Math.max(0, curIdx <= 0 ? 0 : curIdx - 1);
+        setActiveFullName(filteredRows[nextIdx].item.fullName);
+      } else if (e.key === 'Enter' && activeRow) {
+        e.preventDefault();
+        void handleGoto(activeRow.item);
+      } else if (e.key === 'Delete') {
+        const targets =
+          selectedFullNames.size > 0
+            ? Array.from(selectedFullNames)
+            : activeFullName
+              ? [activeFullName]
+              : [];
+        if (targets.length > 0) {
+          e.preventDefault();
+          requestDelete(targets);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const handleSaveInApp = async () => {
     if (!snapshot) return;
     try {
       await liveSaveWorkbook(snapshot.workbook.hostProgId, snapshot.workbook.name);
       onToast(t.liveSavedToast, 'success');
-      await loadSnapshotFor(snapshot.workbook, false);
+      await loadSnapshotFor(snapshot.workbook, 'keep');
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), 'error');
     }
@@ -437,7 +589,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         `${fmt(t.liveEditRenamedSuccess, { name: `${renamedCount} items`, count: totalFormulas })}${extra}`,
         'success',
       );
-      await loadSnapshotFor(snapshot.workbook, true);
+      await loadSnapshotFor(snapshot.workbook, 'stale');
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), 'error');
     }
@@ -605,7 +757,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               const nextKey = e.target.value;
               setSelectedKey(nextKey);
               const target = workbooks.find((w) => makeWbKey(w) === nextKey);
-              if (target) void loadSnapshotFor(target, true);
+              if (target) void loadSnapshotFor(target, 'reset');
             }}
             aria-label={t.liveWorkbookSelect}
             className="max-w-sm rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-emerald-500 focus:outline-none"
@@ -663,8 +815,9 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
 
           <button
             type="button"
-            onClick={handleSmartClean}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
+            disabled={scanningRefs}
+            onClick={() => void handleSmartClean()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
           >
             <Sparkles className="h-3.5 w-3.5" />
             {t.smartClean}
@@ -690,10 +843,23 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* Safety Banner */}
-      <div className="shrink-0 bg-emerald-50/70 border-b border-emerald-200/70 px-5 py-1.5 flex items-center gap-2 text-[11px] text-emerald-900">
-        <Info className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
-        <span>{t.liveSafetyHint}</span>
+      {/* Safety Banner + Stale Refs Notice */}
+      <div className="shrink-0 bg-emerald-50/70 border-b border-emerald-200/70 px-5 py-1.5 flex items-center justify-between gap-2 text-[11px] text-emerald-900">
+        <div className="flex items-center gap-2">
+          <Info className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+          <span>{t.liveSafetyHint}</span>
+        </div>
+        {refsState === 'stale' && (
+          <button
+            type="button"
+            disabled={scanningRefs}
+            onClick={() => void handleScanRefs()}
+            className="shrink-0 inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 hover:bg-amber-100"
+          >
+            <RefreshCw className={`h-3 w-3 ${scanningRefs ? 'animate-spin' : ''}`} />
+            {t.liveRefsStaleBanner}
+          </button>
+        )}
       </div>
 
       {/* Filters & Search */}
@@ -726,11 +892,16 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           <div className="relative">
             <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
+              ref={searchInputRef}
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.searchPlaceholder}
-              className="w-56 rounded-lg border border-slate-200 bg-white pl-8 pr-14 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+              className={`w-56 rounded-lg border bg-white pl-8 pr-14 py-1.5 text-xs focus:outline-none ${
+                regexInvalid
+                  ? 'border-rose-400 focus:border-rose-500 text-rose-700'
+                  : 'border-slate-200 focus:border-emerald-500'
+              }`}
             />
             <button
               type="button"
@@ -743,6 +914,11 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             >
               .*
             </button>
+            {regexInvalid && (
+              <div className="absolute left-0 top-full mt-1 z-20 rounded bg-rose-600 px-2 py-0.5 text-[10px] text-white shadow">
+                {t.invalidRegexHint}
+              </div>
+            )}
           </div>
 
           <button
@@ -806,7 +982,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
 
       {/* Split Pane: Left Live Table + Right Live Reference Inspector */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        <div className="flex-1 min-w-0 overflow-auto bg-white">
+        <div ref={tableScrollRef} className="flex-1 min-w-0 overflow-auto bg-white">
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
               <tr>
@@ -821,11 +997,36 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                     className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"
                   />
                 </th>
-                <th className="px-3 py-2.5">{t.colName}</th>
-                <th className="px-3 py-2.5 w-28">{t.colScope}</th>
+                <SortableTh
+                  label={t.colName}
+                  sortKey="name"
+                  sort={sort}
+                  onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                  className="px-3 py-2.5"
+                />
+                <SortableTh
+                  label={t.colScope}
+                  sortKey="scope"
+                  sort={sort}
+                  onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                  className="px-3 py-2.5 w-28"
+                />
                 <th className="px-3 py-2.5">{t.colRefersTo}</th>
-                <th className="px-3 py-2.5 w-16 text-right">{t.colRefs}</th>
-                <th className="px-3 py-2.5 w-36">{t.colStatus}</th>
+                <SortableTh
+                  label={t.colRefs}
+                  sortKey="refs"
+                  sort={sort}
+                  onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                  align="right"
+                  className="px-3 py-2.5 w-16 text-right"
+                />
+                <SortableTh
+                  label={t.colStatus}
+                  sortKey="status"
+                  sort={sort}
+                  onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                  className="px-3 py-2.5 w-36"
+                />
                 <th className="px-3 py-2.5 w-36 text-right">{t.colActions}</th>
               </tr>
             </thead>
@@ -837,10 +1038,17 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   </td>
                 </tr>
               ) : (
-                filteredRows.map((row) => {
-                  const isChecked = selectedFullNames.has(row.item.fullName);
-                  const isActive = row.item.fullName === activeFullName;
-                  return (
+                <>
+                  {paddingTop > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={7} style={{ height: paddingTop, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                  {virtualItems.map((vItem) => {
+                    const row = filteredRows[vItem.index];
+                    const isChecked = selectedFullNames.has(row.item.fullName);
+                    const isActive = row.item.fullName === activeFullName;
+                    return (
                     <tr
                       key={row.item.fullName}
                       onClick={() => setActiveFullName(row.item.fullName)}
@@ -956,7 +1164,13 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                       </td>
                     </tr>
                   );
-                })
+                })}
+                  {paddingBottom > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={7} style={{ height: paddingBottom, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                </>
               )}
             </tbody>
           </table>
@@ -994,10 +1208,15 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 <div className="flex flex-wrap gap-1">{activeRow.categories.map(renderBadge)}</div>
 
                 <div>
-                  <div className="text-[11px] font-medium text-slate-500 mb-1">
-                    {t.colRefersTo}
+                  <div className="flex items-center justify-between mb-1">
+                    <div className="text-[11px] font-medium text-slate-500">{t.colRefersTo}</div>
+                    <CopyButton
+                      text={`=${activeRow.item.refersTo}`}
+                      title={t.copyText}
+                      onCopied={() => onToast(t.copiedToast, 'info')}
+                    />
                   </div>
-                  <pre className="rounded-lg bg-slate-900 text-emerald-300 p-2.5 text-[11px] font-mono whitespace-pre-wrap break-all">
+                  <pre className="rounded-lg bg-slate-900 text-emerald-300 p-2.5 text-[11px] font-mono whitespace-pre-wrap break-all select-text">
                     ={activeRow.item.refersTo}
                   </pre>
                 </div>
@@ -1160,7 +1379,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 );
               }
               setEditModal(null);
-              await loadSnapshotFor(snapshot.workbook, true);
+              await loadSnapshotFor(snapshot.workbook, 'stale');
             } catch (err) {
               onToast(err instanceof Error ? err.message : String(err), 'error');
             }
@@ -1177,6 +1396,24 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           onClose={() => setShowBatchRename(false)}
           onApply={(renames) => void handleBatchRenameApply(renames)}
         />
+      )}
+
+      {/* Unscanned/stale delete safety gate */}
+      {unscannedDeleteNames && (
+        <ConfirmDialog
+          t={t}
+          title={t.liveRefsUnscannedDeleteTitle}
+          tone="danger"
+          confirmLabel={t.liveSkipScanForceDelete}
+          secondaryAction={{
+            label: t.liveScanAndContinue,
+            onClick: () => void handleScanBeforeDelete(),
+          }}
+          onCancel={() => setUnscannedDeleteNames(null)}
+          onConfirm={() => void executeDelete(unscannedDeleteNames, false)}
+        >
+          <p className="leading-relaxed text-slate-700">{t.liveRefsUnscannedDeleteBody}</p>
+        </ConfirmDialog>
       )}
 
       {/* High-risk delete confirmation (with Inline Replacement option!) */}

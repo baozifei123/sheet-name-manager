@@ -1,0 +1,477 @@
+//! Shared Windows COM automation helpers for Microsoft Office (Excel / Word) and WPS Office.
+//!
+//! Centralizes RAII COM initialization, `SafeVariant` lifecycle, `EXCEPINFO` error extraction,
+//! `RPC_E_CALL_REJECTED` / `RPC_E_SERVERCALL_RETRYLATER` retry handling, leak-free ROT
+//! enumeration (`CoTaskMemFree`), and scoped DISPID caching.
+
+#[cfg(windows)]
+mod imp {
+    use std::collections::HashMap;
+    use std::ffi::OsStr;
+    use std::mem::ManuallyDrop;
+    use std::os::windows::ffi::OsStrExt;
+    use std::time::Duration;
+    use windows::core::{BSTR, GUID, PCWSTR};
+    use windows::Win32::Foundation::{
+        DISP_E_EXCEPTION, RPC_E_CALL_REJECTED, RPC_E_SERVERCALL_RETRYLATER, VARIANT_BOOL,
+    };
+    use windows::Win32::System::Com::{
+        CLSIDFromProgID, CoInitializeEx, CoTaskMemFree, CoUninitialize, CreateBindCtx,
+        GetRunningObjectTable, IDispatch, IMoniker, COINIT_APARTMENTTHREADED, DISPATCH_FLAGS,
+        DISPATCH_METHOD, DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT, DISPPARAMS, EXCEPINFO,
+    };
+    use windows::Win32::System::Ole::{
+        GetActiveObject, SafeArrayGetDim, SafeArrayGetElement, SafeArrayGetLBound,
+        SafeArrayGetUBound, DISPID_PROPERTYPUT,
+    };
+    use windows::Win32::System::Variant::{
+        VariantClear, VARIANT, VT_ARRAY, VT_BOOL, VT_BSTR, VT_DISPATCH, VT_EMPTY, VT_I4, VT_R8,
+        VT_VARIANT,
+    };
+
+    const LOCALE_USER_DEFAULT: u32 = 0x0400;
+    const RETRY_DELAYS_MS: &[u64] = &[40, 80, 160, 320, 500];
+
+    pub struct ComGuard {
+        should_uninit: bool,
+    }
+
+    impl ComGuard {
+        pub fn init() -> Self {
+            unsafe {
+                let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                Self {
+                    should_uninit: hr.is_ok(),
+                }
+            }
+        }
+    }
+
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.should_uninit {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    pub struct SafeVariant(pub VARIANT);
+
+    impl SafeVariant {
+        pub fn empty() -> Self {
+            Self(VARIANT::default())
+        }
+
+        pub fn from_str(s: &str) -> Self {
+            Self(VARIANT::from(BSTR::from(s)))
+        }
+
+        pub fn from_i32(v: i32) -> Self {
+            Self(VARIANT::from(v))
+        }
+
+        pub fn from_bool(v: bool) -> Self {
+            Self(VARIANT::from(v))
+        }
+
+        pub fn from_dispatch(d: &IDispatch) -> Self {
+            Self(VARIANT::from(d.clone()))
+        }
+
+        pub fn as_string(&self) -> Option<String> {
+            unsafe {
+                let vt = self.0.Anonymous.Anonymous.vt;
+                if vt == VT_BSTR {
+                    Some(self.0.Anonymous.Anonymous.Anonymous.bstrVal.to_string())
+                } else if vt == VT_I4 {
+                    Some(self.0.Anonymous.Anonymous.Anonymous.lVal.to_string())
+                } else if vt == VT_R8 {
+                    Some(self.0.Anonymous.Anonymous.Anonymous.dblVal.to_string())
+                } else if vt == VT_EMPTY {
+                    Some(String::new())
+                } else {
+                    None
+                }
+            }
+        }
+
+        pub fn as_i32(&self) -> Option<i32> {
+            unsafe {
+                let vt = self.0.Anonymous.Anonymous.vt;
+                if vt == VT_I4 {
+                    Some(self.0.Anonymous.Anonymous.Anonymous.lVal)
+                } else if vt == VT_R8 {
+                    Some(self.0.Anonymous.Anonymous.Anonymous.dblVal as i32)
+                } else {
+                    None
+                }
+            }
+        }
+
+        pub fn as_bool(&self) -> Option<bool> {
+            unsafe {
+                let vt = self.0.Anonymous.Anonymous.vt;
+                if vt == VT_BOOL {
+                    let raw: VARIANT_BOOL = self.0.Anonymous.Anonymous.Anonymous.boolVal;
+                    Some(raw.as_bool())
+                } else if vt == VT_I4 {
+                    Some(self.0.Anonymous.Anonymous.Anonymous.lVal != 0)
+                } else {
+                    None
+                }
+            }
+        }
+
+        pub fn as_dispatch(&self) -> Option<IDispatch> {
+            unsafe {
+                if self.0.Anonymous.Anonymous.vt == VT_DISPATCH {
+                    self.0
+                        .Anonymous
+                        .Anonymous
+                        .Anonymous
+                        .pdispVal
+                        .as_ref()
+                        .cloned()
+                } else {
+                    None
+                }
+            }
+        }
+
+        /// Bulk-read formulas from a Range.Formula / Range.Formula2 VARIANT:
+        /// - Single cell -> VT_BSTR -> vec![(1, 1, formula)]
+        /// - Multi-cell area -> VT_ARRAY | VT_VARIANT (2D 1-based SAFEARRAY) -> vec![(relRow, relCol, formula)]
+        pub fn extract_formula_grid(&self) -> Option<Vec<(i32, i32, String)>> {
+            unsafe {
+                let vt = self.0.Anonymous.Anonymous.vt;
+                if vt == VT_BSTR {
+                    let s = self.0.Anonymous.Anonymous.Anonymous.bstrVal.to_string();
+                    return Some(vec![(1, 1, s)]);
+                }
+                if vt == (VT_ARRAY | VT_VARIANT) {
+                    let psa = self.0.Anonymous.Anonymous.Anonymous.parray;
+                    if psa.is_null() {
+                        return Some(Vec::new());
+                    }
+                    let dim = SafeArrayGetDim(psa);
+                    if dim == 2 {
+                        let r_lo = SafeArrayGetLBound(psa, 1).ok()?;
+                        let r_hi = SafeArrayGetUBound(psa, 1).ok()?;
+                        let c_lo = SafeArrayGetLBound(psa, 2).ok()?;
+                        let c_hi = SafeArrayGetUBound(psa, 2).ok()?;
+                        let mut grid = Vec::with_capacity(
+                            ((r_hi - r_lo + 1) * (c_hi - c_lo + 1)).max(0) as usize,
+                        );
+                        for r in r_lo..=r_hi {
+                            for c in c_lo..=c_hi {
+                                let indices = [r, c];
+                                let mut elem = SafeVariant::empty();
+                                if SafeArrayGetElement(
+                                    psa,
+                                    indices.as_ptr(),
+                                    &mut elem.0 as *mut VARIANT as *mut core::ffi::c_void,
+                                )
+                                .is_ok()
+                                {
+                                    if let Some(s) = elem.as_string() {
+                                        if s.starts_with('=') {
+                                            grid.push((r - r_lo + 1, c - c_lo + 1, s));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        return Some(grid);
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    impl Drop for SafeVariant {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = VariantClear(&mut self.0);
+            }
+        }
+    }
+
+    /// Scoped DISPID cache tied to the lifetime of a single borrowed `IDispatch`.
+    /// Prevents repeated `GetIDsOfNames` IPC round-trips inside tight collection loops
+    /// without ever risking stale COM pointer reuse across calls.
+    pub struct DispCache<'a> {
+        disp: &'a IDispatch,
+        ids: HashMap<&'static str, i32>,
+    }
+
+    impl<'a> DispCache<'a> {
+        pub fn new(disp: &'a IDispatch) -> Self {
+            Self {
+                disp,
+                ids: HashMap::new(),
+            }
+        }
+
+        fn dispid(&mut self, name: &'static str) -> Result<i32, String> {
+            if let Some(&id) = self.ids.get(name) {
+                return Ok(id);
+            }
+            let id = get_dispid(self.disp, name)?;
+            self.ids.insert(name, id);
+            Ok(id)
+        }
+
+        pub fn get_indexed(
+            &mut self,
+            name: &'static str,
+            mut args: Vec<SafeVariant>,
+        ) -> Result<SafeVariant, String> {
+            let dispid = self.dispid(name)?;
+            invoke_dispid(
+                self.disp,
+                dispid,
+                name,
+                DISPATCH_PROPERTYGET | DISPATCH_METHOD,
+                &mut args,
+                false,
+            )
+        }
+    }
+
+    pub fn to_wide_null(s: &str) -> Vec<u16> {
+        OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+
+    fn is_retryable_com_busy(err: &windows::core::Error) -> bool {
+        let code = err.code();
+        code == RPC_E_CALL_REJECTED || code == RPC_E_SERVERCALL_RETRYLATER
+    }
+
+    pub fn get_dispid(disp: &IDispatch, name: &str) -> Result<i32, String> {
+        let mut wide = to_wide_null(name);
+        let mut dispid: i32 = 0;
+        let ptr = PCWSTR(wide.as_mut_ptr());
+        let mut attempt = 0usize;
+        loop {
+            let res = unsafe {
+                disp.GetIDsOfNames(&GUID::zeroed(), &ptr, 1, LOCALE_USER_DEFAULT, &mut dispid)
+            };
+            match res {
+                Ok(()) => return Ok(dispid),
+                Err(e) if is_retryable_com_busy(&e) && attempt < RETRY_DELAYS_MS.len() => {
+                    std::thread::sleep(Duration::from_millis(RETRY_DELAYS_MS[attempt]));
+                    attempt += 1;
+                }
+                Err(e) => return Err(format!("COM GetIDsOfNames({name}) failed: {e}")),
+            }
+        }
+    }
+
+    fn take_excepinfo_detail(excep: &mut EXCEPINFO) -> Option<String> {
+        // Fill deferred exception info if provided by the COM server
+        if let Some(fill) = excep.pfnDeferredFillIn {
+            unsafe {
+                let _ = fill(excep as *mut EXCEPINFO);
+            }
+        }
+        let source = excep.bstrSource.to_string();
+        let desc = excep.bstrDescription.to_string();
+        let scode = excep.scode;
+        unsafe {
+            ManuallyDrop::drop(&mut excep.bstrSource);
+            ManuallyDrop::drop(&mut excep.bstrDescription);
+            ManuallyDrop::drop(&mut excep.bstrHelpFile);
+        }
+        let desc_trimmed = desc.trim();
+        let src_trimmed = source.trim();
+        if !desc_trimmed.is_empty() && !src_trimmed.is_empty() {
+            Some(format!(
+                "{src_trimmed}: {desc_trimmed} (0x{:08X})",
+                scode as u32
+            ))
+        } else if !desc_trimmed.is_empty() {
+            Some(format!("{desc_trimmed} (0x{:08X})", scode as u32))
+        } else if scode != 0 {
+            Some(format!("scode=0x{:08X}", scode as u32))
+        } else {
+            None
+        }
+    }
+
+    pub fn invoke_dispid(
+        disp: &IDispatch,
+        dispid: i32,
+        name: &str,
+        flags: DISPATCH_FLAGS,
+        args: &mut [SafeVariant],
+        is_put: bool,
+    ) -> Result<SafeVariant, String> {
+        let mut attempt = 0usize;
+        loop {
+            let mut raw_args: Vec<VARIANT> = args
+                .iter()
+                .rev()
+                .map(|v| unsafe { std::ptr::read(&v.0) })
+                .collect();
+            let mut put_dispid = DISPID_PROPERTYPUT;
+            let params = DISPPARAMS {
+                rgvarg: if raw_args.is_empty() {
+                    std::ptr::null_mut()
+                } else {
+                    raw_args.as_mut_ptr()
+                },
+                rgdispidNamedArgs: if is_put {
+                    &mut put_dispid
+                } else {
+                    std::ptr::null_mut()
+                },
+                cArgs: raw_args.len() as u32,
+                cNamedArgs: if is_put { 1 } else { 0 },
+            };
+
+            let mut result = SafeVariant::empty();
+            let mut excep = EXCEPINFO::default();
+            let invoke_res = unsafe {
+                disp.Invoke(
+                    dispid,
+                    &GUID::zeroed(),
+                    LOCALE_USER_DEFAULT,
+                    flags,
+                    &params,
+                    if is_put { None } else { Some(&mut result.0) },
+                    Some(&mut excep),
+                    None,
+                )
+            };
+
+            for v in raw_args {
+                std::mem::forget(v);
+            }
+
+            match invoke_res {
+                Ok(()) => {
+                    // Ensure any unexpected BSTRs in excep are released cleanly
+                    let _ = take_excepinfo_detail(&mut excep);
+                    return Ok(result);
+                }
+                Err(e) if is_retryable_com_busy(&e) && attempt < RETRY_DELAYS_MS.len() => {
+                    let _ = take_excepinfo_detail(&mut excep);
+                    std::thread::sleep(Duration::from_millis(RETRY_DELAYS_MS[attempt]));
+                    attempt += 1;
+                }
+                Err(e) => {
+                    let detail = take_excepinfo_detail(&mut excep);
+                    if e.code() == DISP_E_EXCEPTION {
+                        if let Some(d) = detail {
+                            return Err(format!("COM Invoke({name}) failed: {d}"));
+                        }
+                    }
+                    return Err(format!("COM Invoke({name}) failed: {e}"));
+                }
+            }
+        }
+    }
+
+    pub fn invoke_raw(
+        disp: &IDispatch,
+        name: &str,
+        flags: DISPATCH_FLAGS,
+        args: &mut [SafeVariant],
+        is_put: bool,
+    ) -> Result<SafeVariant, String> {
+        let dispid = get_dispid(disp, name)?;
+        invoke_dispid(disp, dispid, name, flags, args, is_put)
+    }
+
+    pub fn get_prop(disp: &IDispatch, name: &str) -> Result<SafeVariant, String> {
+        invoke_raw(disp, name, DISPATCH_PROPERTYGET, &mut [], false)
+    }
+
+    pub fn get_indexed(
+        disp: &IDispatch,
+        name: &str,
+        mut args: Vec<SafeVariant>,
+    ) -> Result<SafeVariant, String> {
+        invoke_raw(
+            disp,
+            name,
+            DISPATCH_PROPERTYGET | DISPATCH_METHOD,
+            &mut args,
+            false,
+        )
+    }
+
+    pub fn call_method(
+        disp: &IDispatch,
+        name: &str,
+        mut args: Vec<SafeVariant>,
+    ) -> Result<SafeVariant, String> {
+        invoke_raw(disp, name, DISPATCH_METHOD, &mut args, false)
+    }
+
+    pub fn put_prop(disp: &IDispatch, name: &str, val: SafeVariant) -> Result<(), String> {
+        let mut args = vec![val];
+        let _ = invoke_raw(disp, name, DISPATCH_PROPERTYPUT, &mut args, true)?;
+        Ok(())
+    }
+
+    pub fn attach_active_app(prog_id: &str) -> Option<IDispatch> {
+        let wide = to_wide_null(prog_id);
+        let clsid = unsafe { CLSIDFromProgID(PCWSTR(wide.as_ptr())).ok()? };
+        let mut unk = None;
+        unsafe {
+            GetActiveObject(&clsid, None, &mut unk).ok()?;
+        }
+        let unk = unk?;
+        windows::core::Interface::cast::<IDispatch>(&unk).ok()
+    }
+
+    /// Enumerate Running Object Table (ROT) entries matching `predicate(display_name_lower)`,
+    /// safely freeing each `IMoniker::GetDisplayName` buffer via `CoTaskMemFree`.
+    pub fn enumerate_rot_dispatches<F>(mut predicate: F) -> Vec<(String, IDispatch)>
+    where
+        F: FnMut(&str) -> bool,
+    {
+        let mut results = Vec::new();
+        unsafe {
+            if let (Ok(rot), Ok(bind_ctx)) = (GetRunningObjectTable(0), CreateBindCtx(0)) {
+                if let Ok(enum_moniker) = rot.EnumRunning() {
+                    let mut monikers: [Option<IMoniker>; 1] = [None];
+                    let mut fetched = 0u32;
+                    while enum_moniker.Next(&mut monikers, Some(&mut fetched)).is_ok()
+                        && fetched == 1
+                    {
+                        if let Some(moniker) = monikers[0].take() {
+                            let display_name = match moniker.GetDisplayName(&bind_ctx, None) {
+                                Ok(pw) => {
+                                    let s = pw.to_string().unwrap_or_default();
+                                    CoTaskMemFree(Some(pw.0 as *const core::ffi::c_void));
+                                    s
+                                }
+                                Err(_) => continue,
+                            };
+                            let lower = display_name.to_ascii_lowercase();
+                            if predicate(&lower) {
+                                if let Ok(unk) = rot.GetObject(&moniker) {
+                                    if let Ok(disp) =
+                                        windows::core::Interface::cast::<IDispatch>(&unk)
+                                    {
+                                        results.push((display_name, disp));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        results
+    }
+}
+
+#[cfg(windows)]
+pub use imp::*;

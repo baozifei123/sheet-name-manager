@@ -114,9 +114,25 @@ pub fn parse_word_field_bookmark(code: &str) -> Option<(String, String, usize, u
                 inner_start,
                 inner_end,
             ));
+        } else if bytes[i] == b'\\' {
+            // Switch token (e.g. \l, \h, \#) stopping before whitespace, quote, or another switch
+            let start = i;
+            i += 1;
+            while i < len
+                && !bytes[i].is_ascii_whitespace()
+                && bytes[i] != b'"'
+                && bytes[i] != b'\\'
+            {
+                i += 1;
+            }
+            tokens.push((trimmed[start..i].to_string(), start, i));
         } else {
             let start = i;
-            while i < len && !bytes[i].is_ascii_whitespace() {
+            while i < len
+                && !bytes[i].is_ascii_whitespace()
+                && bytes[i] != b'"'
+                && bytes[i] != b'\\'
+            {
                 i += 1;
             }
             tokens.push((trimmed[start..i].to_string(), start, i));
@@ -197,51 +213,22 @@ pub fn rewrite_word_field_bookmark(code: &str, old_name: &str, new_name: &str) -
 #[cfg(windows)]
 mod win_word_com {
     use super::*;
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
-    use windows::core::{BSTR, GUID, PCWSTR};
-    use windows::Win32::Foundation::VARIANT_BOOL;
-    use windows::Win32::System::Com::{
-        CLSIDFromProgID, CoInitializeEx, CoUninitialize, CreateBindCtx, GetRunningObjectTable,
-        IDispatch, IMoniker, COINIT_APARTMENTTHREADED, DISPATCH_FLAGS, DISPATCH_METHOD,
-        DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT, DISPPARAMS,
+    use crate::com_util::{
+        attach_active_app, call_method, enumerate_rot_dispatches, get_indexed, get_prop, put_prop,
+        ComGuard, DispCache, SafeVariant,
     };
-    use windows::Win32::System::Ole::{GetActiveObject, DISPID_PROPERTYPUT};
-    use windows::Win32::System::Variant::{
-        VariantClear, VARIANT, VT_BOOL, VT_BSTR, VT_DISPATCH, VT_EMPTY, VT_I4, VT_R8,
-    };
+    use std::collections::HashSet;
+    use windows::Win32::System::Com::IDispatch;
 
-    const LOCALE_USER_DEFAULT: u32 = 0x0400;
     const WD_ACTIVE_END_PAGE_NUMBER: i32 = 3;
+    const STORY_INDEX_STRIDE: i32 = 1_000_000;
+    const MAX_STORY_RANGES: usize = 256;
 
     const CANDIDATE_PROG_IDS: &[(&str, &str)] = &[
         ("Word.Application", "Word / WPS Writer"),
         ("KWPS.Application", "WPS Writer"),
         ("WPS.Application", "WPS Writer"),
     ];
-
-    struct ComGuard {
-        should_uninit: bool,
-    }
-
-    impl ComGuard {
-        fn init() -> Self {
-            unsafe {
-                let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-                Self {
-                    should_uninit: hr.is_ok(),
-                }
-            }
-        }
-    }
-
-    impl Drop for ComGuard {
-        fn drop(&mut self) {
-            if self.should_uninit {
-                unsafe { CoUninitialize() };
-            }
-        }
-    }
 
     /// Temporarily sets Bookmarks.ShowHidden = true so hidden bookmarks (_Toc*, _Hlk*, _GoBack)
     /// are visible through COM, restoring the original setting on drop.
@@ -271,206 +258,54 @@ mod win_word_com {
         }
     }
 
-    struct SafeVariant(VARIANT);
-
-    impl SafeVariant {
-        fn empty() -> Self {
-            Self(VARIANT::default())
-        }
-        fn from_str(s: &str) -> Self {
-            Self(VARIANT::from(BSTR::from(s)))
-        }
-        fn from_i32(v: i32) -> Self {
-            Self(VARIANT::from(v))
-        }
-        fn from_bool(v: bool) -> Self {
-            Self(VARIANT::from(v))
-        }
-        fn from_dispatch(d: &IDispatch) -> Self {
-            Self(VARIANT::from(d.clone()))
-        }
-
-        fn as_string(&self) -> Option<String> {
-            unsafe {
-                let vt = self.0.Anonymous.Anonymous.vt;
-                if vt == VT_BSTR {
-                    Some(self.0.Anonymous.Anonymous.Anonymous.bstrVal.to_string())
-                } else if vt == VT_I4 {
-                    Some(self.0.Anonymous.Anonymous.Anonymous.lVal.to_string())
-                } else if vt == VT_R8 {
-                    Some(self.0.Anonymous.Anonymous.Anonymous.dblVal.to_string())
-                } else if vt == VT_EMPTY {
-                    Some(String::new())
-                } else {
-                    None
-                }
-            }
-        }
-
-        fn as_i32(&self) -> Option<i32> {
-            unsafe {
-                let vt = self.0.Anonymous.Anonymous.vt;
-                if vt == VT_I4 {
-                    Some(self.0.Anonymous.Anonymous.Anonymous.lVal)
-                } else if vt == VT_R8 {
-                    Some(self.0.Anonymous.Anonymous.Anonymous.dblVal as i32)
-                } else {
-                    None
-                }
-            }
-        }
-
-        fn as_bool(&self) -> Option<bool> {
-            unsafe {
-                let vt = self.0.Anonymous.Anonymous.vt;
-                if vt == VT_BOOL {
-                    let raw: VARIANT_BOOL = self.0.Anonymous.Anonymous.Anonymous.boolVal;
-                    Some(raw.as_bool())
-                } else if vt == VT_I4 {
-                    Some(self.0.Anonymous.Anonymous.Anonymous.lVal != 0)
-                } else {
-                    None
-                }
-            }
-        }
-
-        fn as_dispatch(&self) -> Option<IDispatch> {
-            unsafe {
-                if self.0.Anonymous.Anonymous.vt == VT_DISPATCH {
-                    self.0
-                        .Anonymous
-                        .Anonymous
-                        .Anonymous
-                        .pdispVal
-                        .as_ref()
-                        .cloned()
-                } else {
-                    None
-                }
-            }
-        }
-    }
-
-    impl Drop for SafeVariant {
-        fn drop(&mut self) {
-            unsafe {
-                let _ = VariantClear(&mut self.0);
-            }
-        }
-    }
-
-    fn to_wide_null(s: &str) -> Vec<u16> {
-        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
-    }
-
-    fn get_dispid(disp: &IDispatch, name: &str) -> Result<i32, String> {
-        let mut wide = to_wide_null(name);
-        let mut dispid: i32 = 0;
-        let ptr = PCWSTR(wide.as_mut_ptr());
-        unsafe {
-            disp.GetIDsOfNames(&GUID::zeroed(), &ptr, 1, LOCALE_USER_DEFAULT, &mut dispid)
-                .map_err(|e| format!("Word COM GetIDsOfNames({name}) failed: {e}"))?;
-        }
-        Ok(dispid)
-    }
-
-    fn invoke_raw(
-        disp: &IDispatch,
-        name: &str,
-        flags: DISPATCH_FLAGS,
-        args: &mut [SafeVariant],
-        is_put: bool,
-    ) -> Result<SafeVariant, String> {
-        let dispid = get_dispid(disp, name)?;
-        let mut raw_args: Vec<VARIANT> = args
-            .iter()
-            .rev()
-            .map(|v| unsafe { std::ptr::read(&v.0) })
-            .collect();
-        let mut put_dispid = DISPID_PROPERTYPUT;
-        let params = DISPPARAMS {
-            rgvarg: if raw_args.is_empty() {
-                std::ptr::null_mut()
-            } else {
-                raw_args.as_mut_ptr()
-            },
-            rgdispidNamedArgs: if is_put {
-                &mut put_dispid
-            } else {
-                std::ptr::null_mut()
-            },
-            cArgs: raw_args.len() as u32,
-            cNamedArgs: if is_put { 1 } else { 0 },
+    /// Collect all Word/WPS StoryRanges in deterministic order (MainText first -> ordinal 0,
+    /// followed by headers, footers, footnotes, endnotes, and text frames via NextStoryRange).
+    fn collect_all_story_ranges(doc: &IDispatch) -> Vec<IDispatch> {
+        let mut stories: Vec<IDispatch> = Vec::new();
+        let Ok(sr_var) = get_prop(doc, "StoryRanges") else {
+            return stories;
+        };
+        let Some(sr_col) = sr_var.as_dispatch() else {
+            return stories;
         };
 
-        let mut result = SafeVariant::empty();
-        let invoke_res = unsafe {
-            disp.Invoke(
-                dispid,
-                &GUID::zeroed(),
-                LOCALE_USER_DEFAULT,
-                flags,
-                &params,
-                if is_put { None } else { Some(&mut result.0) },
-                None,
-                None,
-            )
+        // Always try wdMainTextStory (1) first so story ordinal 0 matches Document main body
+        let mut seen_story_types: HashSet<i32> = HashSet::new();
+        let mut push_story_chain = |first: IDispatch| {
+            let mut current = Some(first);
+            while let Some(rng) = current {
+                if stories.len() >= MAX_STORY_RANGES {
+                    break;
+                }
+                let next = get_prop(&rng, "NextStoryRange")
+                    .ok()
+                    .and_then(|v| v.as_dispatch());
+                stories.push(rng);
+                current = next;
+            }
         };
 
-        for v in raw_args {
-            std::mem::forget(v);
+        // Word WdStoryType constants: 1=MainText, 2=Footnotes, 3=Endnotes, 4=Comments,
+        // 5=TextFrame, 6=EvenPagesHeader, 7=PrimaryHeader, 8=EvenPagesFooter,
+        // 9=PrimaryFooter, 10=FirstPageHeader, 11=FirstPageFooter
+        for story_type in [1i32, 7, 6, 10, 9, 8, 11, 2, 3, 4, 5] {
+            if let Ok(rng_var) =
+                get_indexed(&sr_col, "Item", vec![SafeVariant::from_i32(story_type)])
+            {
+                if let Some(rng) = rng_var.as_dispatch() {
+                    if seen_story_types.insert(story_type) {
+                        push_story_chain(rng);
+                    }
+                }
+            }
         }
 
-        invoke_res.map_err(|e| format!("Word COM Invoke({name}) failed: {e}"))?;
-        Ok(result)
-    }
-
-    fn get_prop(disp: &IDispatch, name: &str) -> Result<SafeVariant, String> {
-        invoke_raw(disp, name, DISPATCH_PROPERTYGET, &mut [], false)
-    }
-
-    fn get_indexed(
-        disp: &IDispatch,
-        name: &str,
-        mut args: Vec<SafeVariant>,
-    ) -> Result<SafeVariant, String> {
-        invoke_raw(
-            disp,
-            name,
-            DISPATCH_PROPERTYGET | DISPATCH_METHOD,
-            &mut args,
-            false,
-        )
-    }
-
-    fn call_method(
-        disp: &IDispatch,
-        name: &str,
-        mut args: Vec<SafeVariant>,
-    ) -> Result<SafeVariant, String> {
-        invoke_raw(disp, name, DISPATCH_METHOD, &mut args, false)
-    }
-
-    fn put_prop(disp: &IDispatch, name: &str, val: SafeVariant) -> Result<(), String> {
-        let mut args = vec![val];
-        let _ = invoke_raw(disp, name, DISPATCH_PROPERTYPUT, &mut args, true)?;
-        Ok(())
-    }
-
-    fn attach_active_app(prog_id: &str) -> Option<IDispatch> {
-        let wide = to_wide_null(prog_id);
-        let clsid = unsafe { CLSIDFromProgID(PCWSTR(wide.as_ptr())).ok()? };
-        let mut unk = None;
-        unsafe {
-            GetActiveObject(&clsid, None, &mut unk).ok()?;
-        }
-        let unk = unk?;
-        windows::core::Interface::cast::<IDispatch>(&unk).ok()
+        stories
     }
 
     fn collect_all_open_documents() -> Vec<(String, IDispatch, IDispatch)> {
         let mut out = Vec::new();
-        let mut seen = std::collections::HashSet::<String>::new();
+        let mut seen = HashSet::<String>::new();
 
         for (prog_id, _) in CANDIDATE_PROG_IDS {
             let Some(app) = attach_active_app(prog_id) else {
@@ -482,15 +317,22 @@ mod win_word_com {
             let Some(docs) = docs_var.as_dispatch() else {
                 continue;
             };
-            let count = get_prop(&docs, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+            let count = get_prop(&docs, "Count")
+                .ok()
+                .and_then(|v| v.as_i32())
+                .unwrap_or(0);
+            let mut cache = DispCache::new(&docs);
             for i in 1..=count {
-                let Ok(doc_var) = get_indexed(&docs, "Item", vec![SafeVariant::from_i32(i)]) else {
+                let Ok(doc_var) = cache.get_indexed("Item", vec![SafeVariant::from_i32(i)]) else {
                     continue;
                 };
                 let Some(doc) = doc_var.as_dispatch() else {
                     continue;
                 };
-                let name = get_prop(&doc, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
+                let name = get_prop(&doc, "Name")
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .unwrap_or_default();
                 let full = get_prop(&doc, "FullName")
                     .ok()
                     .and_then(|v| v.as_string())
@@ -502,60 +344,35 @@ mod win_word_com {
             }
         }
 
-        // Also scan ROT for multi-instance Word/WPS documents
-        unsafe {
-            if let (Ok(rot), Ok(bind_ctx)) = (GetRunningObjectTable(0), CreateBindCtx(0)) {
-                if let Ok(enum_moniker) = rot.EnumRunning() {
-                    let mut monikers: [Option<IMoniker>; 1] = [None];
-                    let mut fetched = 0u32;
-                    while enum_moniker.Next(&mut monikers, Some(&mut fetched)).is_ok() && fetched == 1
-                    {
-                        if let Some(moniker) = monikers[0].take() {
-                            let display_name = moniker
-                                .GetDisplayName(&bind_ctx, None)
-                                .ok()
-                                .and_then(|pw| pw.to_string().ok())
-                                .unwrap_or_default();
-                            let lower = display_name.to_ascii_lowercase();
-                            let is_system_template = lower.ends_with("\\normal.dotm")
-                                || lower.ends_with("\\normal.dot")
-                                || lower.ends_with("\\normalemail.dotm")
-                                || lower.contains("\\~$");
-                            let looks_like_doc = !is_system_template
-                                && (lower.ends_with(".docx")
-                                    || lower.ends_with(".docm")
-                                    || lower.ends_with(".doc")
-                                    || lower.ends_with(".dotx")
-                                    || lower.ends_with(".dotm")
-                                    || lower.ends_with(".wps"));
-                            if looks_like_doc {
-                                if let Ok(unk) = rot.GetObject(&moniker) {
-                                    if let Ok(doc) = windows::core::Interface::cast::<IDispatch>(&unk) {
-                                        if let Some(app) =
-                                            get_prop(&doc, "Application").ok().and_then(|v| v.as_dispatch())
-                                        {
-                                            let name = get_prop(&doc, "Name")
-                                                .ok()
-                                                .and_then(|v| v.as_string())
-                                                .unwrap_or_default();
-                                            let full = get_prop(&doc, "FullName")
-                                                .ok()
-                                                .and_then(|v| v.as_string())
-                                                .unwrap_or_else(|| display_name.clone());
-                                            let dedup = format!(
-                                                "{}|{}",
-                                                full.to_lowercase(),
-                                                name.to_lowercase()
-                                            );
-                                            if !name.is_empty() && seen.insert(dedup) {
-                                                out.push((format!("ROT:{full}"), app, doc));
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+        // Also scan ROT for multi-instance Word/WPS documents (with CoTaskMemFree cleanup)
+        for (display_name, doc) in enumerate_rot_dispatches(|lower| {
+            let is_system_template = lower.ends_with("\\normal.dotm")
+                || lower.ends_with("\\normal.dot")
+                || lower.ends_with("\\normalemail.dotm")
+                || lower.contains("\\~$");
+            !is_system_template
+                && (lower.ends_with(".docx")
+                    || lower.ends_with(".docm")
+                    || lower.ends_with(".doc")
+                    || lower.ends_with(".dotx")
+                    || lower.ends_with(".dotm")
+                    || lower.ends_with(".wps"))
+        }) {
+            if let Some(app) = get_prop(&doc, "Application")
+                .ok()
+                .and_then(|v| v.as_dispatch())
+            {
+                let name = get_prop(&doc, "Name")
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .unwrap_or_default();
+                let full = get_prop(&doc, "FullName")
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .unwrap_or_else(|| display_name.clone());
+                let dedup = format!("{}|{}", full.to_lowercase(), name.to_lowercase());
+                if !name.is_empty() && seen.insert(dedup) {
+                    out.push((format!("ROT:{full}"), app, doc));
                 }
             }
         }
@@ -571,8 +388,14 @@ mod win_word_com {
         for i in 1..=count {
             if let Ok(doc_var) = get_indexed(&docs, "Item", vec![SafeVariant::from_i32(i)]) {
                 if let Some(doc) = doc_var.as_dispatch() {
-                    let name = get_prop(&doc, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
-                    let full = get_prop(&doc, "FullName").ok().and_then(|v| v.as_string()).unwrap_or_default();
+                    let name = get_prop(&doc, "Name")
+                        .ok()
+                        .and_then(|v| v.as_string())
+                        .unwrap_or_default();
+                    let full = get_prop(&doc, "FullName")
+                        .ok()
+                        .and_then(|v| v.as_string())
+                        .unwrap_or_default();
                     if name.eq_ignore_ascii_case(doc_name) || full.eq_ignore_ascii_case(doc_name) {
                         return Ok(doc);
                     }
@@ -594,16 +417,28 @@ mod win_word_com {
             }
         }
         for (_key, app, doc) in collect_all_open_documents() {
-            let name = get_prop(&doc, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
-            let full = get_prop(&doc, "FullName").ok().and_then(|v| v.as_string()).unwrap_or_default();
+            let name = get_prop(&doc, "Name")
+                .ok()
+                .and_then(|v| v.as_string())
+                .unwrap_or_default();
+            let full = get_prop(&doc, "FullName")
+                .ok()
+                .and_then(|v| v.as_string())
+                .unwrap_or_default();
             if name.eq_ignore_ascii_case(doc_name) || full.eq_ignore_ascii_case(doc_name) {
                 return Ok((app, doc));
             }
         }
-        Err(format!("Document is no longer open in Word/WPS: {doc_name}"))
+        Err(format!(
+            "Document is no longer open in Word/WPS: {doc_name}"
+        ))
     }
 
-    fn read_doc_info(app: &IDispatch, doc: &IDispatch, host_prog_id: &str) -> Option<LiveWordDocInfo> {
+    fn read_doc_info(
+        app: &IDispatch,
+        doc: &IDispatch,
+        host_prog_id: &str,
+    ) -> Option<LiveWordDocInfo> {
         let host_label = get_prop(app, "Name")
             .ok()
             .and_then(|v| v.as_string())
@@ -615,7 +450,10 @@ mod win_word_com {
             .and_then(|v| v.as_dispatch())
             .and_then(|ad| {
                 let n = get_prop(&ad, "Name").ok()?.as_string()?;
-                let f = get_prop(&ad, "FullName").ok().and_then(|v| v.as_string()).unwrap_or_else(|| n.clone());
+                let f = get_prop(&ad, "FullName")
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .unwrap_or_else(|| n.clone());
                 Some(format!("{}|{}", f.to_lowercase(), n.to_lowercase()))
             });
 
@@ -624,15 +462,25 @@ mod win_word_com {
             .ok()
             .and_then(|v| v.as_string())
             .unwrap_or_else(|| name.clone());
-        let saved = get_prop(doc, "Saved").ok().and_then(|v| v.as_bool()).unwrap_or(true);
-        let read_only = get_prop(doc, "ReadOnly").ok().and_then(|v| v.as_bool()).unwrap_or(false);
+        let saved = get_prop(doc, "Saved")
+            .ok()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let read_only = get_prop(doc, "ReadOnly")
+            .ok()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
 
         let bookmark_count = get_prop(doc, "Bookmarks")
             .ok()
             .and_then(|v| v.as_dispatch())
             .map(|bms| {
                 let _sh = ShowHiddenGuard::enter(&bms);
-                get_prop(&bms, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0).max(0) as usize
+                get_prop(&bms, "Count")
+                    .ok()
+                    .and_then(|v| v.as_i32())
+                    .unwrap_or(0)
+                    .max(0) as usize
             })
             .unwrap_or(0);
 
@@ -691,9 +539,15 @@ mod win_word_com {
         let mut by_lower_name: HashMap<String, String> = HashMap::new();
         let mut references_by_name: HashMap<String, Vec<LiveWordRefItem>> = HashMap::new();
 
-        if let Some(bms) = get_prop(&doc, "Bookmarks").ok().and_then(|v| v.as_dispatch()) {
+        if let Some(bms) = get_prop(&doc, "Bookmarks")
+            .ok()
+            .and_then(|v| v.as_dispatch())
+        {
             let _sh = ShowHiddenGuard::enter(&bms);
-            let count = get_prop(&bms, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+            let count = get_prop(&bms, "Count")
+                .ok()
+                .and_then(|v| v.as_i32())
+                .unwrap_or(0);
             for i in 1..=count {
                 let Some(bm) = get_indexed(&bms, "Item", vec![SafeVariant::from_i32(i)])
                     .ok()
@@ -701,27 +555,35 @@ mod win_word_com {
                 else {
                     continue;
                 };
-                let name = get_prop(&bm, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
+                let name = get_prop(&bm, "Name")
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .unwrap_or_default();
                 if name.is_empty() {
                     continue;
                 }
-                let is_empty = get_prop(&bm, "Empty").ok().and_then(|v| v.as_bool()).unwrap_or(false);
-                let (full_text, page_number) = if let Some(rng) =
-                    get_prop(&bm, "Range").ok().and_then(|v| v.as_dispatch())
-                {
-                    let raw = get_prop(&rng, "Text").ok().and_then(|v| v.as_string()).unwrap_or_default();
-                    let page = get_indexed(
-                        &rng,
-                        "Information",
-                        vec![SafeVariant::from_i32(WD_ACTIVE_END_PAGE_NUMBER)],
-                    )
+                let is_empty = get_prop(&bm, "Empty")
                     .ok()
-                    .and_then(|v| v.as_i32())
-                    .filter(|p| *p > 0);
-                    (clean_word_text(&raw), page)
-                } else {
-                    (String::new(), None)
-                };
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let (full_text, page_number) =
+                    if let Some(rng) = get_prop(&bm, "Range").ok().and_then(|v| v.as_dispatch()) {
+                        let raw = get_prop(&rng, "Text")
+                            .ok()
+                            .and_then(|v| v.as_string())
+                            .unwrap_or_default();
+                        let page = get_indexed(
+                            &rng,
+                            "Information",
+                            vec![SafeVariant::from_i32(WD_ACTIVE_END_PAGE_NUMBER)],
+                        )
+                        .ok()
+                        .and_then(|v| v.as_i32())
+                        .filter(|p| *p > 0);
+                        (clean_word_text(&raw), page)
+                    } else {
+                        (String::new(), None)
+                    };
 
                 let text_preview = make_preview(&full_text);
                 by_lower_name.insert(name.to_lowercase(), name.clone());
@@ -742,98 +604,170 @@ mod win_word_com {
 
         let mut dangling_references = Vec::new();
 
-        // 1. Scan Document.Hyperlinks for internal bookmark anchors (SubAddress)
-        if let Some(hls) = get_prop(&doc, "Hyperlinks").ok().and_then(|v| v.as_dispatch()) {
-            let count = get_prop(&hls, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
-            for i in 1..=count {
-                let Some(hl) = get_indexed(&hls, "Item", vec![SafeVariant::from_i32(i)])
+        // Collect all StoryRanges (main body, headers, footers, footnotes, endnotes, text frames).
+        // Fall back to `doc` itself if StoryRanges is unavailable on an older host.
+        let stories = collect_all_story_ranges(&doc);
+        let containers: Vec<(i32, IDispatch)> = if stories.is_empty() {
+            vec![(0, doc.clone())]
+        } else {
+            stories
+                .into_iter()
+                .enumerate()
+                .map(|(idx, s)| (idx as i32, s))
+                .collect()
+        };
+
+        for (story_ordinal, container) in &containers {
+            let mut seen_hyperlink_anchors: HashSet<(i32, String)> = HashSet::new();
+
+            // 1. Scan Hyperlinks in this story for internal bookmark anchors (SubAddress)
+            if let Some(hls) = get_prop(container, "Hyperlinks")
+                .ok()
+                .and_then(|v| v.as_dispatch())
+            {
+                let count = get_prop(&hls, "Count")
                     .ok()
-                    .and_then(|v| v.as_dispatch())
-                else {
-                    continue;
-                };
-                let sub = get_prop(&hl, "SubAddress").ok().and_then(|v| v.as_string()).unwrap_or_default();
-                let addr = get_prop(&hl, "Address").ok().and_then(|v| v.as_string()).unwrap_or_default();
-                if sub.is_empty() || !addr.is_empty() {
-                    continue;
-                }
-                let page_number = get_prop(&hl, "Range")
-                    .ok()
-                    .and_then(|v| v.as_dispatch())
-                    .and_then(|rng| {
-                        get_indexed(
-                            &rng,
-                            "Information",
-                            vec![SafeVariant::from_i32(WD_ACTIVE_END_PAGE_NUMBER)],
-                        )
+                    .and_then(|v| v.as_i32())
+                    .unwrap_or(0);
+                let mut cache = DispCache::new(&hls);
+                for i in 1..=count {
+                    let Some(hl) = cache
+                        .get_indexed("Item", vec![SafeVariant::from_i32(i)])
                         .ok()
-                    })
+                        .and_then(|v| v.as_dispatch())
+                    else {
+                        continue;
+                    };
+                    let sub = get_prop(&hl, "SubAddress")
+                        .ok()
+                        .and_then(|v| v.as_string())
+                        .unwrap_or_default();
+                    let addr = get_prop(&hl, "Address")
+                        .ok()
+                        .and_then(|v| v.as_string())
+                        .unwrap_or_default();
+                    if sub.is_empty() || !addr.is_empty() {
+                        continue;
+                    }
+                    let hl_range = get_prop(&hl, "Range").ok().and_then(|v| v.as_dispatch());
+                    let range_start = hl_range
+                        .as_ref()
+                        .and_then(|rng| get_prop(rng, "Start").ok())
+                        .and_then(|v| v.as_i32())
+                        .unwrap_or(-1);
+                    if range_start >= 0 {
+                        seen_hyperlink_anchors.insert((range_start, sub.to_lowercase()));
+                    }
+                    let page_number = hl_range
+                        .as_ref()
+                        .and_then(|rng| {
+                            get_indexed(
+                                rng,
+                                "Information",
+                                vec![SafeVariant::from_i32(WD_ACTIVE_END_PAGE_NUMBER)],
+                            )
+                            .ok()
+                        })
+                        .and_then(|v| v.as_i32())
+                        .filter(|p| *p > 0);
+
+                    let instr = format!("HYPERLINK anchor=\"{sub}\"");
+                    let item = LiveWordRefItem {
+                        source_type: "hyperlink".to_string(),
+                        collection_index: story_ordinal * STORY_INDEX_STRIDE + i,
+                        target_name: sub.clone(),
+                        instruction: instr,
+                        page_number,
+                        match_start: 18,
+                        match_end: 18 + sub.encode_utf16().count(),
+                    };
+                    if let Some(canonical) = by_lower_name.get(&sub.to_lowercase()) {
+                        if let Some(list) = references_by_name.get_mut(canonical) {
+                            list.push(item);
+                        }
+                    } else {
+                        dangling_references.push(item);
+                    }
+                }
+            }
+
+            // 2. Scan Fields in this story for REF / PAGEREF / NOTEREF / HYPERLINK \l
+            if let Some(fields) = get_prop(container, "Fields")
+                .ok()
+                .and_then(|v| v.as_dispatch())
+            {
+                let count = get_prop(&fields, "Count")
+                    .ok()
+                    .and_then(|v| v.as_i32())
+                    .unwrap_or(0);
+                let mut cache = DispCache::new(&fields);
+                for i in 1..=count {
+                    let Some(fld) = cache
+                        .get_indexed("Item", vec![SafeVariant::from_i32(i)])
+                        .ok()
+                        .and_then(|v| v.as_dispatch())
+                    else {
+                        continue;
+                    };
+                    let Some(code_rng) = get_prop(&fld, "Code").ok().and_then(|v| v.as_dispatch())
+                    else {
+                        continue;
+                    };
+                    let raw_code = get_prop(&code_rng, "Text")
+                        .ok()
+                        .and_then(|v| v.as_string())
+                        .unwrap_or_default();
+                    let Some((source_type, target_name, match_start, match_end)) =
+                        parse_word_field_bookmark(&raw_code)
+                    else {
+                        continue;
+                    };
+
+                    // Deduplicate internal HYPERLINK \l fields that were already captured via Story.Hyperlinks
+                    if source_type == "hyperlinkField" && !seen_hyperlink_anchors.is_empty() {
+                        let result_start = get_prop(&fld, "Result")
+                            .ok()
+                            .and_then(|v| v.as_dispatch())
+                            .and_then(|r| get_prop(&r, "Start").ok())
+                            .and_then(|v| v.as_i32());
+                        let code_start = get_prop(&code_rng, "Start").ok().and_then(|v| v.as_i32());
+                        let lower_target = target_name.to_lowercase();
+                        let already_counted =
+                            [result_start, code_start].into_iter().flatten().any(|pos| {
+                                seen_hyperlink_anchors.contains(&(pos, lower_target.clone()))
+                                    || seen_hyperlink_anchors
+                                        .contains(&(pos.saturating_sub(1), lower_target.clone()))
+                            });
+                        if already_counted {
+                            continue;
+                        }
+                    }
+
+                    let page_number = get_indexed(
+                        &code_rng,
+                        "Information",
+                        vec![SafeVariant::from_i32(WD_ACTIVE_END_PAGE_NUMBER)],
+                    )
+                    .ok()
                     .and_then(|v| v.as_i32())
                     .filter(|p| *p > 0);
 
-                let instr = format!("HYPERLINK anchor=\"{sub}\"");
-                let item = LiveWordRefItem {
-                    source_type: "hyperlink".to_string(),
-                    collection_index: i,
-                    target_name: sub.clone(),
-                    instruction: instr,
-                    page_number,
-                    match_start: 18,
-                    match_end: 18 + sub.encode_utf16().count(),
-                };
-                if let Some(canonical) = by_lower_name.get(&sub.to_lowercase()) {
-                    if let Some(list) = references_by_name.get_mut(canonical) {
-                        list.push(item);
+                    let item = LiveWordRefItem {
+                        source_type,
+                        collection_index: story_ordinal * STORY_INDEX_STRIDE + i,
+                        target_name: target_name.clone(),
+                        instruction: raw_code.trim().to_string(),
+                        page_number,
+                        match_start,
+                        match_end,
+                    };
+                    if let Some(canonical) = by_lower_name.get(&target_name.to_lowercase()) {
+                        if let Some(list) = references_by_name.get_mut(canonical) {
+                            list.push(item);
+                        }
+                    } else {
+                        dangling_references.push(item);
                     }
-                } else {
-                    dangling_references.push(item);
-                }
-            }
-        }
-
-        // 2. Scan Document.Fields for REF / PAGEREF / NOTEREF / HYPERLINK \l
-        if let Some(fields) = get_prop(&doc, "Fields").ok().and_then(|v| v.as_dispatch()) {
-            let count = get_prop(&fields, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
-            for i in 1..=count {
-                let Some(fld) = get_indexed(&fields, "Item", vec![SafeVariant::from_i32(i)])
-                    .ok()
-                    .and_then(|v| v.as_dispatch())
-                else {
-                    continue;
-                };
-                let Some(code_rng) = get_prop(&fld, "Code").ok().and_then(|v| v.as_dispatch()) else {
-                    continue;
-                };
-                let raw_code = get_prop(&code_rng, "Text").ok().and_then(|v| v.as_string()).unwrap_or_default();
-                let Some((source_type, target_name, match_start, match_end)) =
-                    parse_word_field_bookmark(&raw_code)
-                else {
-                    continue;
-                };
-                let page_number = get_indexed(
-                    &code_rng,
-                    "Information",
-                    vec![SafeVariant::from_i32(WD_ACTIVE_END_PAGE_NUMBER)],
-                )
-                .ok()
-                .and_then(|v| v.as_i32())
-                .filter(|p| *p > 0);
-
-                let item = LiveWordRefItem {
-                    source_type,
-                    collection_index: i,
-                    target_name: target_name.clone(),
-                    instruction: raw_code.trim().to_string(),
-                    page_number,
-                    match_start,
-                    match_end,
-                };
-                if let Some(canonical) = by_lower_name.get(&target_name.to_lowercase()) {
-                    if let Some(list) = references_by_name.get_mut(canonical) {
-                        list.push(item);
-                    }
-                } else {
-                    dangling_references.push(item);
                 }
             }
         }
@@ -860,13 +794,18 @@ mod win_word_com {
         let _ = call_method(&doc, "Activate", vec![]);
         let _ = call_method(&bm, "Select", vec![]);
         if let (Some(win), Some(rng)) = (
-            get_prop(&app, "ActiveWindow").ok().and_then(|v| v.as_dispatch()),
+            get_prop(&app, "ActiveWindow")
+                .ok()
+                .and_then(|v| v.as_dispatch()),
             get_prop(&bm, "Range").ok().and_then(|v| v.as_dispatch()),
         ) {
             let _ = call_method(
                 &win,
                 "ScrollIntoView",
-                vec![SafeVariant::from_dispatch(&rng), SafeVariant::from_bool(true)],
+                vec![
+                    SafeVariant::from_dispatch(&rng),
+                    SafeVariant::from_bool(true),
+                ],
             );
         }
         Ok(())
@@ -882,15 +821,34 @@ mod win_word_com {
         let (app, doc) = resolve_app_and_doc(host_prog_id, doc_name)?;
         let _ = call_method(&doc, "Activate", vec![]);
 
+        let story_ordinal = (collection_index / STORY_INDEX_STRIDE).max(0) as usize;
+        let item_index = collection_index % STORY_INDEX_STRIDE;
+
+        let container = if story_ordinal == 0 {
+            doc.clone()
+        } else {
+            let stories = collect_all_story_ranges(&doc);
+            stories
+                .get(story_ordinal)
+                .cloned()
+                .ok_or("Story range no longer available for reference")?
+        };
+
         let rng = if source_type == "hyperlink" {
-            let hls = get_prop(&doc, "Hyperlinks")?.as_dispatch().ok_or("Hyperlinks unavailable")?;
-            let hl = get_indexed(&hls, "Item", vec![SafeVariant::from_i32(collection_index)])?
+            let hls = get_prop(&container, "Hyperlinks")?
+                .as_dispatch()
+                .ok_or("Hyperlinks unavailable")?;
+            let hl = get_indexed(&hls, "Item", vec![SafeVariant::from_i32(item_index)])?
                 .as_dispatch()
                 .ok_or("Hyperlink item not found")?;
-            get_prop(&hl, "Range")?.as_dispatch().ok_or("Hyperlink Range unavailable")?
+            get_prop(&hl, "Range")?
+                .as_dispatch()
+                .ok_or("Hyperlink Range unavailable")?
         } else {
-            let fields = get_prop(&doc, "Fields")?.as_dispatch().ok_or("Fields unavailable")?;
-            let fld = get_indexed(&fields, "Item", vec![SafeVariant::from_i32(collection_index)])?
+            let fields = get_prop(&container, "Fields")?
+                .as_dispatch()
+                .ok_or("Fields unavailable")?;
+            let fld = get_indexed(&fields, "Item", vec![SafeVariant::from_i32(item_index)])?
                 .as_dispatch()
                 .ok_or("Field item not found")?;
             get_prop(&fld, "Result")
@@ -900,11 +858,17 @@ mod win_word_com {
         };
 
         let _ = call_method(&rng, "Select", vec![]);
-        if let Some(win) = get_prop(&app, "ActiveWindow").ok().and_then(|v| v.as_dispatch()) {
+        if let Some(win) = get_prop(&app, "ActiveWindow")
+            .ok()
+            .and_then(|v| v.as_dispatch())
+        {
             let _ = call_method(
                 &win,
                 "ScrollIntoView",
-                vec![SafeVariant::from_dispatch(&rng), SafeVariant::from_bool(true)],
+                vec![
+                    SafeVariant::from_dispatch(&rng),
+                    SafeVariant::from_bool(true),
+                ],
             );
         }
         Ok(())
@@ -915,11 +879,49 @@ mod win_word_com {
         doc_name: &str,
     ) -> Result<Option<LiveWordSelectionInfo>, String> {
         let _guard = ComGuard::init();
-        let (app, _doc) = resolve_app_and_doc(host_prog_id, doc_name)?;
-        let Some(sel) = get_prop(&app, "Selection").ok().and_then(|v| v.as_dispatch()) else {
+        let (app, doc) = resolve_app_and_doc(host_prog_id, doc_name)?;
+        let Some(sel) = get_prop(&app, "Selection")
+            .ok()
+            .and_then(|v| v.as_dispatch())
+        else {
             return Ok(None);
         };
-        let raw_text = get_prop(&sel, "Text").ok().and_then(|v| v.as_string()).unwrap_or_default();
+        // Verify that the active Word selection belongs to the target document (not another open doc)
+        let sel_doc = get_prop(&sel, "Document")
+            .ok()
+            .and_then(|v| v.as_dispatch())
+            .or_else(|| {
+                get_prop(&app, "ActiveDocument")
+                    .ok()
+                    .and_then(|v| v.as_dispatch())
+            });
+        if let Some(active_doc) = sel_doc {
+            let sel_name = get_prop(&active_doc, "Name")
+                .ok()
+                .and_then(|v| v.as_string())
+                .unwrap_or_default();
+            let sel_full = get_prop(&active_doc, "FullName")
+                .ok()
+                .and_then(|v| v.as_string())
+                .unwrap_or_default();
+            let target_name = get_prop(&doc, "Name")
+                .ok()
+                .and_then(|v| v.as_string())
+                .unwrap_or_default();
+            let target_full = get_prop(&doc, "FullName")
+                .ok()
+                .and_then(|v| v.as_string())
+                .unwrap_or_default();
+            let matches = (!target_full.is_empty() && sel_full.eq_ignore_ascii_case(&target_full))
+                || (!target_name.is_empty() && sel_name.eq_ignore_ascii_case(&target_name));
+            if !matches {
+                return Ok(None);
+            }
+        }
+        let raw_text = get_prop(&sel, "Text")
+            .ok()
+            .and_then(|v| v.as_string())
+            .unwrap_or_default();
         let cleaned = clean_word_text(&raw_text);
         let page_number = get_indexed(
             &sel,
@@ -958,7 +960,10 @@ mod win_word_com {
         let _ = call_method(
             &bms,
             "Add",
-            vec![SafeVariant::from_str(name), SafeVariant::from_dispatch(&rng)],
+            vec![
+                SafeVariant::from_str(name),
+                SafeVariant::from_dispatch(&rng),
+            ],
         )?;
         Ok(())
     }
@@ -986,61 +991,129 @@ mod win_word_com {
             .ok_or("Bookmark.Range unavailable")?;
 
         let name_changed = old_name != new_name;
+        let same_name_ignore_case = old_name.eq_ignore_ascii_case(new_name);
         if let Some(txt) = new_text {
             // Setting Range.Text in Word/WPS deletes the old bookmark; re-add on the same Range immediately!
             put_prop(&rng, "Text", SafeVariant::from_str(txt))?;
             let _ = call_method(
                 &bms,
                 "Add",
-                vec![SafeVariant::from_str(new_name), SafeVariant::from_dispatch(&rng)],
+                vec![
+                    SafeVariant::from_str(new_name),
+                    SafeVariant::from_dispatch(&rng),
+                ],
             )?;
-            if name_changed {
-                if let Ok(old_still) = get_indexed(&bms, "Item", vec![SafeVariant::from_str(old_name)]) {
+            // Only remove `old_name` if it is a distinct bookmark (Word bookmark names are case-insensitive,
+            // so calling Item(old_name).Delete() after a case-only rename would delete the newly created bookmark!).
+            if name_changed && !same_name_ignore_case {
+                if let Ok(old_still) =
+                    get_indexed(&bms, "Item", vec![SafeVariant::from_str(old_name)])
+                {
                     if let Some(old_disp) = old_still.as_dispatch() {
                         let _ = call_method(&old_disp, "Delete", vec![]);
                     }
                 }
             }
         } else if name_changed {
-            let _ = call_method(
-                &bms,
-                "Add",
-                vec![SafeVariant::from_str(new_name), SafeVariant::from_dispatch(&rng)],
-            )?;
-            let _ = call_method(&bm, "Delete", vec![]);
+            if same_name_ignore_case {
+                // Case-only rename: delete old bookmark FIRST, then re-add on the saved Range with new casing.
+                let _ = call_method(&bm, "Delete", vec![])?;
+                let _ = call_method(
+                    &bms,
+                    "Add",
+                    vec![
+                        SafeVariant::from_str(new_name),
+                        SafeVariant::from_dispatch(&rng),
+                    ],
+                )?;
+            } else {
+                let _ = call_method(
+                    &bms,
+                    "Add",
+                    vec![
+                        SafeVariant::from_str(new_name),
+                        SafeVariant::from_dispatch(&rng),
+                    ],
+                )?;
+                let _ = call_method(&bm, "Delete", vec![]);
+            }
         }
+
+        let stories = collect_all_story_ranges(&doc);
+        let containers: Vec<IDispatch> = if stories.is_empty() {
+            vec![doc.clone()]
+        } else {
+            stories
+        };
 
         let mut updated_refs = 0usize;
         if name_changed && sync_refs {
-            if let Some(hls) = get_prop(&doc, "Hyperlinks").ok().and_then(|v| v.as_dispatch()) {
-                let count = get_prop(&hls, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
-                for i in 1..=count {
-                    if let Some(hl) = get_indexed(&hls, "Item", vec![SafeVariant::from_i32(i)])
+            for container in &containers {
+                if let Some(hls) = get_prop(container, "Hyperlinks")
+                    .ok()
+                    .and_then(|v| v.as_dispatch())
+                {
+                    let count = get_prop(&hls, "Count")
                         .ok()
-                        .and_then(|v| v.as_dispatch())
-                    {
-                        let sub = get_prop(&hl, "SubAddress").ok().and_then(|v| v.as_string()).unwrap_or_default();
-                        if sub.eq_ignore_ascii_case(old_name)
-                            && put_prop(&hl, "SubAddress", SafeVariant::from_str(new_name)).is_ok()
+                        .and_then(|v| v.as_i32())
+                        .unwrap_or(0);
+                    let mut cache = DispCache::new(&hls);
+                    for i in 1..=count {
+                        if let Some(hl) = cache
+                            .get_indexed("Item", vec![SafeVariant::from_i32(i)])
+                            .ok()
+                            .and_then(|v| v.as_dispatch())
                         {
-                            updated_refs += 1;
+                            let sub = get_prop(&hl, "SubAddress")
+                                .ok()
+                                .and_then(|v| v.as_string())
+                                .unwrap_or_default();
+                            if sub.eq_ignore_ascii_case(old_name)
+                                && sub != new_name
+                                && put_prop(&hl, "SubAddress", SafeVariant::from_str(new_name))
+                                    .is_ok()
+                            {
+                                updated_refs += 1;
+                            }
                         }
                     }
                 }
-            }
 
-            if let Some(fields) = get_prop(&doc, "Fields").ok().and_then(|v| v.as_dispatch()) {
-                let count = get_prop(&fields, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
-                for i in 1..=count {
-                    if let Some(fld) = get_indexed(&fields, "Item", vec![SafeVariant::from_i32(i)])
+                if let Some(fields) = get_prop(container, "Fields")
+                    .ok()
+                    .and_then(|v| v.as_dispatch())
+                {
+                    let count = get_prop(&fields, "Count")
                         .ok()
-                        .and_then(|v| v.as_dispatch())
-                    {
-                        if let Some(code_rng) = get_prop(&fld, "Code").ok().and_then(|v| v.as_dispatch()) {
-                            let raw = get_prop(&code_rng, "Text").ok().and_then(|v| v.as_string()).unwrap_or_default();
-                            if let Some(updated) = rewrite_word_field_bookmark(&raw, old_name, new_name) {
-                                if put_prop(&code_rng, "Text", SafeVariant::from_str(&updated)).is_ok() {
-                                    updated_refs += 1;
+                        .and_then(|v| v.as_i32())
+                        .unwrap_or(0);
+                    let mut cache = DispCache::new(&fields);
+                    for i in 1..=count {
+                        if let Some(fld) = cache
+                            .get_indexed("Item", vec![SafeVariant::from_i32(i)])
+                            .ok()
+                            .and_then(|v| v.as_dispatch())
+                        {
+                            if let Some(code_rng) =
+                                get_prop(&fld, "Code").ok().and_then(|v| v.as_dispatch())
+                            {
+                                let raw = get_prop(&code_rng, "Text")
+                                    .ok()
+                                    .and_then(|v| v.as_string())
+                                    .unwrap_or_default();
+                                if let Some(updated) =
+                                    rewrite_word_field_bookmark(&raw, old_name, new_name)
+                                {
+                                    if updated != raw
+                                        && put_prop(
+                                            &code_rng,
+                                            "Text",
+                                            SafeVariant::from_str(&updated),
+                                        )
+                                        .is_ok()
+                                    {
+                                        updated_refs += 1;
+                                    }
                                 }
                             }
                         }
@@ -1050,8 +1123,13 @@ mod win_word_com {
         }
 
         if updated_refs > 0 || new_text.is_some() {
-            if let Some(fields) = get_prop(&doc, "Fields").ok().and_then(|v| v.as_dispatch()) {
-                let _ = call_method(&fields, "Update", vec![]);
+            for container in &containers {
+                if let Some(fields) = get_prop(container, "Fields")
+                    .ok()
+                    .and_then(|v| v.as_dispatch())
+                {
+                    let _ = call_method(&fields, "Update", vec![]);
+                }
             }
         }
 
@@ -1156,7 +1234,8 @@ mod tests {
         assert_eq!(hl.0, "hyperlinkField");
         assert_eq!(hl.1, "Section_1");
 
-        let rewritten = rewrite_word_field_bookmark(r#" REF 客户名称 \h "#, "客户名称", "公司全称").unwrap();
+        let rewritten =
+            rewrite_word_field_bookmark(r#" REF 客户名称 \h "#, "客户名称", "公司全称").unwrap();
         assert_eq!(rewritten, r#" REF 公司全称 \h "#);
 
         assert!(is_protected_bookmark("_Toc12345"));
@@ -1167,12 +1246,77 @@ mod tests {
         assert!(!is_junk_bookmark("_Toc12345"));
     }
 
+    #[test]
+    fn matches_shared_word_field_golden_parity_fixture() {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ExpectedParse {
+            source_type: String,
+            target_name: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ParseCase {
+            instruction: String,
+            expected: Option<ExpectedParse>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct RewriteCase {
+            instruction: String,
+            old_name: String,
+            new_name: String,
+            expected: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct WordGoldenFixture {
+            parse_cases: Vec<ParseCase>,
+            rewrite_cases: Vec<RewriteCase>,
+        }
+
+        let raw = include_str!("../../tests/fixtures/word-field-parity.json");
+        let fixture: WordGoldenFixture =
+            serde_json::from_str(raw).expect("failed to parse word-field-parity.json");
+
+        for c in &fixture.parse_cases {
+            let actual = parse_word_field_bookmark(&c.instruction);
+            match (&c.expected, actual) {
+                (None, None) => {}
+                (Some(exp), Some((st, target, _, _))) => {
+                    assert_eq!(
+                        st, exp.source_type,
+                        "sourceType mismatch for {}",
+                        c.instruction
+                    );
+                    assert_eq!(
+                        target, exp.target_name,
+                        "targetName mismatch for {}",
+                        c.instruction
+                    );
+                }
+                (exp, act) => panic!(
+                    "parse mismatch for {}: expected {:?}, got {:?}",
+                    c.instruction,
+                    exp.as_ref().map(|e| (&e.source_type, &e.target_name)),
+                    act
+                ),
+            }
+        }
+
+        for c in &fixture.rewrite_cases {
+            let actual = rewrite_word_field_bookmark(&c.instruction, &c.old_name, &c.new_name)
+                .unwrap_or_else(|| panic!("expected rewrite for {}", c.instruction));
+            assert_eq!(actual, c.expected, "rewrite mismatch for {}", c.instruction);
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     #[ignore]
     fn wps_writer_live_e2e_smoke_test() {
-        let test_path = std::env::var("SNM_SMOKE_DOCX")
-            .expect("Set SNM_SMOKE_DOCX to a temporary .docx path");
+        let test_path =
+            std::env::var("SNM_SMOKE_DOCX").expect("Set SNM_SMOKE_DOCX to a temporary .docx path");
         let docs = list_open_documents().expect("list_open_documents failed");
         println!("Open Word/WPS docs: {:?}", docs);
         let doc = docs
@@ -1185,9 +1329,15 @@ mod tests {
 
         let snap = get_document_snapshot(&doc.host_prog_id, &doc.name)
             .expect("get_document_snapshot failed");
-        println!("Bookmarks: {:?}, refs: {:?}", snap.bookmarks, snap.references_by_name);
+        println!(
+            "Bookmarks: {:?}, refs: {:?}",
+            snap.bookmarks, snap.references_by_name
+        );
         assert!(snap.bookmarks.iter().any(|b| b.name == "ClientName"));
-        assert!(snap.bookmarks.iter().any(|b| b.name == "_Hlk9988" && b.is_junk));
+        assert!(snap
+            .bookmarks
+            .iter()
+            .any(|b| b.name == "_Hlk9988" && b.is_junk));
 
         let sel = get_selection(&doc.host_prog_id, &doc.name).expect("get_selection failed");
         println!("Selection: {:?}", sel);

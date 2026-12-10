@@ -5,6 +5,34 @@
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-11
+
+### Added
+
+- **重度财务底稿性能通道（20–50MB / 3,000+ 名称与书签）**：
+  - Rust 端引入专用 STA COM 工作线程（`com_worker.rs`），全部 21 个实时联动命令与文件读写/扫描命令异步化，大表反查与改写期间界面零假死。
+  - 前端离线 OOXML 解析与写回移入 Web Worker（`ooxml.worker.ts`），媒体文件（图片/PDF 等）以 `level: 0` 无损透传打包；`docxParser.ts` 段落上下文校验优化为单遍 `O(N)`。
+  - 5 个工作区主表格与智能清理/批改/导入预览列表全面接入 `@tanstack/react-virtual` 虚拟滚动与列头排序。
+- **实时反查安全闸门与 Word Live 智能清理**：
+  - Excel 实时联动增加 `refsState`（未反查 / 最新 / 已过时）状态机：未反查或过时触发删除/智能清理时主动提醒先反查并支持内联还原，编辑后保留缓存并弹出过时刷新横幅。
+  - Word / WPS 实时联动接入完整可配置规则的《文档书签智能清理与预览》弹窗（与离线模式共用 `DocSmartCleanModal`）。
+- **离线写回安全与体验升级**：
+  - 二进制 IPC 直传（`read_file_shared_bytes` / `write_file_atomic`），写回采用临时文件原子落盘，覆盖原文件时默认自动保留 `.bak` 备份（保存弹窗可勾选开关）；批处理同名文件自动编号防静默覆写。
+  - 切 Tab 保持工作区挂载不丢草稿与反查缓存；关闭窗口前拦截离线未保存草稿；支持持久化语言、置顶状态、窗口尺寸/位置、智能清理规则与最近打开文件。
+  - 全键盘快捷键（`Ctrl+F`、`Ctrl+S`、`Ctrl+Z/Y`、`F5`、`Delete`、`↑/↓`、`Esc`）、可选中文本与一键复制按钮、透视表数据源提醒横幅与正则语法红框提示。
+- **排障可观测、可选只读更新提醒与纯离线模式**：
+  - 全局 `ErrorBoundary` 崩溃兜底与 `diagnostics.ts` 脱敏错误环形日志，一键复制脱敏诊断包（绝不含文件路径、公式或书签正文）。
+  - 启动后静默只读请求 GitHub Releases API（3 秒超时、零遥测），并在「使用说明 → 安全与快捷键」提供「纯离线模式」开关（开启时零网络请求）。
+- **跨语言防漂移测试与工程加固**：
+  - 新增 `tests/fixtures/excel-formula-parity.json` 与 `word-field-parity.json` 双端共享黄金用例，同步校验 TypeScript 与 Rust 词法/域解析器。
+  - 统一 `scripts/pack-release.mjs` 与 `.github/workflows/release.yml` 打包逻辑；CI 补齐 `cargo fmt --check` 与 `ubuntu-latest` 非 Windows stub 编译检查；收紧 `tauri.conf.json` CSP 策略。
+
+### Fixed
+
+- **Excel 离线与实时引擎**：修复属性内含 `>` 的 XML 标签截断、Excel 超级表（`xl/tables/table*.xml`）公式遗漏扫描/改写、孤立外链清理顺序、链式内联删除拓扑展开、作用域变更与同名遮蔽公式改写、`[1]Sheet1!Name` 外部链接误改、3D 工作表跨区与空格交集运算。
+- **Word 离线与实时引擎**：修复仅改大小写重命名书签导致书签被误删的严重 Bug、补齐页眉/页脚/脚注/尾注/批注全 `StoryRanges` 扫描与超链接去重、修复空书签插入位置校验与 `$` 替换串转义损坏、支持无空格贴附域开关（`REF MyBook\h`）。
+- **I/O 与前端修复**：修复只读文件被误报为“正在打开”、批处理取消输出目录仍标为已清理、Web 文件选择器取消 Promise 泄漏、React StrictMode 下撤销栈双压栈以及 Word/Batch 文案串用问题。
+
 ## [2.1.2] - 2026-11-27
 
 ### Fixed

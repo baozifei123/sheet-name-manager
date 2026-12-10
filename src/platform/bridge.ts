@@ -1,8 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { writeFile } from '@tauri-apps/plugin-fs';
-import { openPath } from '@tauri-apps/plugin-opener';
+import { openPath, openUrl } from '@tauri-apps/plugin-opener';
 import { zipSync } from 'fflate';
 
 export interface LoadedFile {
@@ -71,11 +70,6 @@ export interface LiveInlineDeleteResult {
   skippedArrayFormulas: number;
 }
 
-interface SharedReadResponse {
-  bytes: number[];
-  isOpenInApp: boolean;
-}
-
 const SPREADSHEET_EXTS = ['xlsx', 'xlsm', 'xltx', 'xltm'];
 const DOCUMENT_EXTS = ['docx', 'docm', 'dotx', 'dotm'];
 
@@ -118,16 +112,37 @@ export function joinPath(dir: string, fileName: string): string {
 }
 
 /**
- * Read a local file with full Windows sharing flags (bypasses Excel/WPS write lock).
+ * Read a local file with full Windows sharing flags (bypasses Excel/WPS write lock)
+ * over raw binary IPC (`tauri::ipc::Response`) to avoid JSON array inflation.
  */
 export async function readLocalFileShared(filePath: string): Promise<LoadedFile> {
-  const res = await invoke<SharedReadResponse>('read_file_shared', { filePath });
+  const [buffer, isOpenInApp] = await Promise.all([
+    invoke<ArrayBuffer>('read_file_shared_bytes', { filePath }),
+    invoke<boolean>('probe_file_lock', { filePath }).catch(() => false),
+  ]);
   return {
     fileName: extractFileName(filePath),
     filePath,
-    bytes: new Uint8Array(res.bytes),
-    isOpenInApp: res.isOpenInApp,
+    bytes: new Uint8Array(buffer),
+    isOpenInApp,
   };
+}
+
+/**
+ * Atomically write binary bytes to disk via sibling temp-file + rename,
+ * optionally creating a `<filename>.bak` backup before overwriting an existing file.
+ */
+export async function writeFileAtomic(
+  targetPath: string,
+  bytes: Uint8Array,
+  createBackup = false,
+): Promise<void> {
+  await invoke<void>('write_file_atomic', bytes, {
+    headers: {
+      'x-file-path': encodeURIComponent(targetPath),
+      'x-create-backup': createBackup ? '1' : '0',
+    },
+  });
 }
 
 /**
@@ -159,6 +174,13 @@ export async function pickSpreadsheetFiles(multiple: boolean): Promise<LoadedFil
     input.type = 'file';
     input.multiple = multiple;
     input.accept = '.xlsx,.xlsm,.xltx,.xltm,.xls,.xlsb,.docx,.docm,.dotx,.dotm,.doc';
+    let settled = false;
+    const finish = (val: LoadedFile[]) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    input.addEventListener('cancel', () => finish([]));
     input.onchange = async () => {
       const files = Array.from(input.files ?? []);
       const loaded: LoadedFile[] = [];
@@ -169,7 +191,7 @@ export async function pickSpreadsheetFiles(multiple: boolean): Promise<LoadedFil
           bytes: new Uint8Array(buf),
         });
       }
-      resolve(loaded);
+      finish(loaded);
     };
     input.click();
   });
@@ -198,6 +220,13 @@ export async function pickSpreadsheetFolder(): Promise<LoadedFile[]> {
     input.type = 'file';
     input.multiple = true;
     input.setAttribute('webkitdirectory', '');
+    let settled = false;
+    const finish = (val: LoadedFile[]) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    input.addEventListener('cancel', () => finish([]));
     input.onchange = async () => {
       const files = Array.from(input.files ?? []).filter((f) => isSupportedSpreadsheetName(f.name));
       const loaded: LoadedFile[] = [];
@@ -209,7 +238,7 @@ export async function pickSpreadsheetFolder(): Promise<LoadedFile[]> {
           bytes: new Uint8Array(buf),
         });
       }
-      resolve(loaded);
+      finish(loaded);
     };
     input.click();
   });
@@ -236,7 +265,7 @@ export async function saveOfficeBytes(
   bytes: Uint8Array,
   suggestedFileName: string,
   originalPath?: string,
-  options?: { document?: boolean },
+  options?: { document?: boolean; createBackupOnOverwrite?: boolean },
 ): Promise<string | null> {
   if (isTauriRuntime()) {
     const defaultPath = originalPath
@@ -253,7 +282,12 @@ export async function saveOfficeBytes(
       ],
     });
     if (!targetPath) return null;
-    await writeFile(targetPath, bytes);
+    const isInPlaceOverwrite =
+      Boolean(originalPath) &&
+      targetPath.replace(/\\/g, '/').toLowerCase() ===
+        originalPath!.replace(/\\/g, '/').toLowerCase();
+    const shouldBackup = isInPlaceOverwrite && (options?.createBackupOnOverwrite ?? true);
+    await writeFileAtomic(targetPath, bytes, shouldBackup);
     return targetPath;
   }
 
@@ -295,7 +329,7 @@ export async function saveTextFile(
       filters: [{ name: filterName, extensions: [extension] }],
     });
     if (!targetPath) return null;
-    await writeFile(targetPath, bytes);
+    await writeFileAtomic(targetPath, bytes, false);
     return targetPath;
   }
 
@@ -319,19 +353,12 @@ export async function saveBatchOutputs(
     });
     if (!targetDir || typeof targetDir !== 'string') return null;
 
-    const usedNames = new Map<string, number>();
     for (const entry of entries) {
-      let name = entry.fileName;
-      const count = usedNames.get(name.toLowerCase()) ?? 0;
-      if (count > 0) {
-        const dot = name.lastIndexOf('.');
-        name =
-          dot > 0
-            ? `${name.slice(0, dot)}_${count + 1}${name.slice(dot)}`
-            : `${name}_${count + 1}`;
-      }
-      usedNames.set(entry.fileName.toLowerCase(), count + 1);
-      await writeFile(joinPath(targetDir, name), entry.bytes);
+      const uniquePath = await invoke<string>('resolve_unique_path', {
+        dirPath: targetDir,
+        fileName: entry.fileName,
+      });
+      await writeFileAtomic(uniquePath, entry.bytes, false);
     }
     return targetDir;
   }
@@ -363,6 +390,18 @@ export async function saveBatchOutputs(
 export async function openInSystemApp(filePath: string): Promise<void> {
   if (!isTauriRuntime()) return;
   await openPath(filePath);
+}
+
+/**
+ * Open an external https:// URL in the system default browser.
+ */
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!url.startsWith('https://')) return;
+  if (isTauriRuntime()) {
+    await openUrl(url);
+  } else if (typeof window !== 'undefined') {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
 }
 
 /**

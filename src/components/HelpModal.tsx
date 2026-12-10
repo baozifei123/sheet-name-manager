@@ -1,32 +1,71 @@
 import React, { useState } from 'react';
 import {
   Bookmark,
+  Check,
+  Copy,
+  ExternalLink,
   FileSpreadsheet,
   FileText,
   HelpCircle,
   Layers,
   Radio,
+  RefreshCw,
   ShieldCheck,
+  WifiOff,
   X,
 } from 'lucide-react';
-import type { Locale, Translations } from '../i18n';
+import { fmt, type Locale, type Translations } from '../i18n';
+import { openExternalUrl } from '../platform/bridge';
+import { buildDiagnosticsBundle } from '../platform/diagnostics';
+import type { UpdateCheckResult } from '../platform/updateChecker';
+import { ModalShell } from './shared/ModalShell';
 
 interface HelpModalProps {
   t: Translations;
   locale: Locale;
+  activeMode?: string;
+  offlineOnly: boolean;
+  onToggleOfflineOnly: (next: boolean) => void;
+  updateInfo: UpdateCheckResult | null;
+  checkingUpdate: boolean;
+  onManualCheckUpdate: () => void;
+  onToast: (message: string, tone?: 'success' | 'info' | 'error') => void;
   onClose: () => void;
 }
 
 type HelpTab = 'modes' | 'sheets' | 'docs' | 'safety';
 
-export const HelpModal: React.FC<HelpModalProps> = ({ t, locale, onClose }) => {
+export const HelpModal: React.FC<HelpModalProps> = ({
+  t,
+  locale,
+  activeMode,
+  offlineOnly,
+  onToggleOfflineOnly,
+  updateInfo,
+  checkingUpdate,
+  onManualCheckUpdate,
+  onToast,
+  onClose,
+}) => {
   const [tab, setTab] = useState<HelpTab>('modes');
+  const [diagCopied, setDiagCopied] = useState(false);
   const isZh = locale === 'zh';
 
+  const handleCopyDiagnostics = async () => {
+    const bundle = buildDiagnosticsBundle({ mode: activeMode, locale, offlineOnly });
+    try {
+      await navigator.clipboard.writeText(bundle);
+      setDiagCopied(true);
+      onToast(t.diagnosticsCopiedToast, 'success');
+      setTimeout(() => setDiagCopied(false), 2000);
+    } catch {
+      onToast('Clipboard unavailable', 'error');
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4">
-      <div className="w-full max-w-2xl rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[86vh]">
-        {/* Header */}
+    <ModalShell onClose={onClose} ariaLabel={t.helpTitle} maxWidthClass="max-w-2xl">
+      {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50">
           <div className="flex items-center gap-2.5">
             <div className="h-8 w-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
@@ -251,23 +290,110 @@ export const HelpModal: React.FC<HelpModalProps> = ({ t, locale, onClose }) => {
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-[11px]">
                   <div className="rounded bg-slate-50 border border-slate-200 px-2.5 py-1.5 flex justify-between">
-                    <span>{isZh ? '撤销编辑（单文件模式）' : 'Undo (Single File)'}</span>
-                    <kbd className="font-mono font-semibold text-slate-800">Ctrl + Z</kbd>
+                    <span>{isZh ? '聚焦搜索框' : 'Focus Search'}</span>
+                    <kbd className="font-mono font-semibold text-slate-800">Ctrl + F</kbd>
                   </div>
                   <div className="rounded bg-slate-50 border border-slate-200 px-2.5 py-1.5 flex justify-between">
-                    <span>{isZh ? '重做编辑（单文件模式）' : 'Redo (Single File)'}</span>
-                    <kbd className="font-mono font-semibold text-slate-800">Ctrl + Y</kbd>
+                    <span>{isZh ? '导出新文件（单文件）' : 'Export (Single File)'}</span>
+                    <kbd className="font-mono font-semibold text-slate-800">Ctrl + S</kbd>
                   </div>
                   <div className="rounded bg-slate-50 border border-slate-200 px-2.5 py-1.5 flex justify-between">
-                    <span>{isZh ? '搜索栏启用正则' : 'Toggle Regex Search'}</span>
-                    <kbd className="font-mono font-semibold text-slate-800">.*</kbd>
+                    <span>{isZh ? '撤销 / 重做（单文件）' : 'Undo / Redo'}</span>
+                    <kbd className="font-mono font-semibold text-slate-800">Ctrl + Z / Y</kbd>
                   </div>
                   <div className="rounded bg-slate-50 border border-slate-200 px-2.5 py-1.5 flex justify-between">
-                    <span>{isZh ? '边看表格边点跳转' : 'Keep Window Floating'}</span>
-                    <kbd className="font-mono font-semibold text-slate-800">
-                      {isZh ? '顶栏 窗口置顶' : 'Pin On Top'}
-                    </kbd>
+                    <span>{isZh ? '刷新实时连接' : 'Refresh Live Link'}</span>
+                    <kbd className="font-mono font-semibold text-slate-800">F5</kbd>
                   </div>
+                  <div className="rounded bg-slate-50 border border-slate-200 px-2.5 py-1.5 flex justify-between">
+                    <span>{isZh ? '上下行导航 / 删除' : 'Navigate / Delete'}</span>
+                    <kbd className="font-mono font-semibold text-slate-800">↑ ↓ / Del</kbd>
+                  </div>
+                  <div className="rounded bg-slate-50 border border-slate-200 px-2.5 py-1.5 flex justify-between">
+                    <span>{isZh ? '关闭弹窗 / 正则搜索' : 'Close Modal / Regex'}</span>
+                    <kbd className="font-mono font-semibold text-slate-800">Esc / .*</kbd>
+                  </div>
+                </div>
+              </div>
+
+              {/* Offline Mode, Update Check & Redacted Diagnostics */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={offlineOnly}
+                    onChange={(e) => onToggleOfflineOnly(e.target.checked)}
+                    className="h-4 w-4 mt-0.5 rounded border-slate-300 text-emerald-600"
+                  />
+                  <div className="space-y-0.5">
+                    <div className="font-semibold text-slate-900 inline-flex items-center gap-1.5">
+                      <WifiOff className="h-3.5 w-3.5 text-slate-600" />
+                      <span>{t.offlineOnlyMode}</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500">{t.updateOfflineDisabledHint}</p>
+                  </div>
+                </label>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                  <div className="text-[11px] text-slate-600">
+                    {offlineOnly ? (
+                      <span>{t.updateOfflineDisabledHint}</span>
+                    ) : updateInfo?.status === 'update-available' ? (
+                      <span className="text-emerald-700 font-medium">
+                        {fmt(t.updateAvailableDesc, {
+                          ver: updateInfo.latestVersion,
+                          cur: updateInfo.currentVersion,
+                        })}
+                      </span>
+                    ) : updateInfo?.status === 'up-to-date' ? (
+                      <span className="text-slate-600">
+                        {t.updateUpToDate} (v{updateInfo.currentVersion})
+                      </span>
+                    ) : updateInfo?.status === 'error' ? (
+                      <span className="text-slate-500">{t.updateCheckFailed}</span>
+                    ) : (
+                      <span>v{__APP_VERSION__}</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {updateInfo?.status === 'update-available' && (
+                      <button
+                        type="button"
+                        onClick={() => void openExternalUrl(updateInfo.releaseUrl)}
+                        className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        {t.updateOpenReleaseBtn}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={offlineOnly || checkingUpdate}
+                      onClick={onManualCheckUpdate}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                      {checkingUpdate ? t.updateChecking : t.updateCheckBtn}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                  <span className="text-[11px] text-slate-500 flex-1 min-w-[200px]">
+                    {t.diagnosticsPrivacyNote}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyDiagnostics()}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 shrink-0"
+                  >
+                    {diagCopied ? (
+                      <Check className="h-3 w-3 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    {diagCopied ? t.diagnosticsCopiedToast : t.copyDiagnosticsBtn}
+                  </button>
                 </div>
               </div>
             </div>
@@ -287,7 +413,6 @@ export const HelpModal: React.FC<HelpModalProps> = ({ t, locale, onClose }) => {
             {t.close}
           </button>
         </div>
-      </div>
-    </div>
+      </ModalShell>
   );
 };

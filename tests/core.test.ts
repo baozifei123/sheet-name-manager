@@ -1,16 +1,25 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { unzipSync, zipSync } from 'fflate';
 import {
   OoxmlError,
   analyzeWorkbook,
+  applyTextReplacements,
   buildBatchReportCsv,
   buildBatchReportMarkdown,
   buildCleanedFileName,
   decodeUtf8,
+  decodeXmlEntities,
   entriesToDrafts,
   exportNamesToCsv,
   exportNamesToJson,
   findDefinedNamesInFormula,
+  findElementsByLocalName,
+  formatExcelSheetPrefix,
+  formatInlineExpression,
+  isBuiltInName,
+  isPrecompressedArchiveEntry,
   parseImportedNames,
   remapExternalLinkIndicesInFormula,
   rewriteFormulaDefinedNames,
@@ -629,5 +638,306 @@ describe('ioFormat CSV/JSON export & import + batch reports', () => {
     expect(md).toContain('a.xlsx');
     expect(md).toContain('b.xls');
     expect(csv).toContain('FileName,Status');
+  });
+});
+
+describe('v2.2 Batch 1: Golden Parity & Core OOXML Hardening', () => {
+  it('matches shared TS<->Rust Excel formula golden parity fixture', () => {
+    const raw = readFileSync(
+      resolve(__dirname, 'fixtures/excel-formula-parity.json'),
+      'utf-8',
+    );
+    const fixture = JSON.parse(raw) as {
+      sheetPrefixCases: Array<{ sheet: string; expected: string }>;
+      inlineExpressionCases: Array<{ refersTo: string; expected: string }>;
+      rewriteCases: Array<{
+        label: string;
+        formula: string;
+        oldName: string;
+        newName: string;
+        oldScopeSheet: string | null;
+        newScopeSheet: string | null;
+        currentSheet: string;
+        shadowingSheets: string[];
+        expectedFormula: string;
+        expectedCount: number;
+      }>;
+    };
+
+    for (const c of fixture.sheetPrefixCases) {
+      expect(formatExcelSheetPrefix(c.sheet), c.sheet).toBe(c.expected);
+    }
+
+    for (const c of fixture.inlineExpressionCases) {
+      expect(formatInlineExpression(c.refersTo), c.refersTo).toBe(c.expected);
+    }
+
+    for (const c of fixture.rewriteCases) {
+      const sheetNames = Array.from(
+        new Set(
+          [
+            'Sheet1',
+            'Sheet3',
+            'Summary Sheet',
+            '利润表',
+            'FY2026',
+            c.currentSheet,
+            ...(c.oldScopeSheet ? [c.oldScopeSheet] : []),
+            ...(c.newScopeSheet ? [c.newScopeSheet] : []),
+            ...c.shadowingSheets,
+          ],
+        ),
+      );
+      const sheetNameToIndex = new Map<string, number>();
+      const sheetIndexToName = new Map<number, string>();
+      sheetNames.forEach((s, idx) => {
+        sheetNameToIndex.set(s.toLowerCase(), idx);
+        sheetIndexToName.set(idx, s);
+      });
+
+      const oldScopeIdx =
+        c.oldScopeSheet !== null ? sheetNameToIndex.get(c.oldScopeSheet.toLowerCase())! : null;
+      const newScopeIdx =
+        c.newScopeSheet !== null ? sheetNameToIndex.get(c.newScopeSheet.toLowerCase())! : null;
+      const curSheetIdx = sheetNameToIndex.get(c.currentSheet.toLowerCase())!;
+
+      const targets = [
+        { id: 'target', name: c.oldName, localSheetId: oldScopeIdx },
+        ...c.shadowingSheets.map((sh, i) => ({
+          id: `shadow_${i}`,
+          name: c.oldName,
+          localSheetId: sheetNameToIndex.get(sh.toLowerCase())!,
+        })),
+      ];
+
+      const scopeChanged = oldScopeIdx !== newScopeIdx;
+      const renameMap = new Map([
+        [
+          'target',
+          {
+            newName: c.newName,
+            scopeChanged,
+            oldLocalSheetId: oldScopeIdx,
+            newLocalSheetId: newScopeIdx,
+          },
+        ],
+      ]);
+
+      const res = rewriteFormulaDefinedNames(
+        c.formula,
+        targets,
+        renameMap,
+        sheetNameToIndex,
+        curSheetIdx,
+        sheetIndexToName,
+      );
+      expect(res.formula, c.label).toBe(c.expectedFormula);
+      expect(res.count, c.label).toBe(c.expectedCount);
+    }
+  });
+
+  it('handles XML edge cases: > inside attribute values, out-of-range numeric entities, overlapping guard', () => {
+    const xml = `<workbook><definedNames><definedName name="Cond" comment="val > 0">1</definedName></definedNames></workbook>`;
+    const els = findElementsByLocalName(xml, 'definedName');
+    expect(els).toHaveLength(1);
+    expect(els[0].attrs['comment']).toBe('val > 0');
+    expect(els[0].innerXml).toBe('1');
+
+    expect(decodeXmlEntities('ok &#x110000; &#99999999; &amp;')).toBe(
+      'ok &#x110000; &#99999999; &',
+    );
+    expect(() =>
+      applyTextReplacements('abcdef', [
+        { start: 1, end: 4, replacement: 'X' },
+        { start: 3, end: 5, replacement: 'Y' },
+      ]),
+    ).toThrow(/Overlapping/);
+
+    // Built-in parity with Rust COM
+    expect(isBuiltInName('Print_Area')).toBe(true);
+    expect(isBuiltInName('_FilterDatabase')).toBe(true);
+    expect(isBuiltInName('Database')).toBe(true);
+  });
+
+  it('keeps externalLink when an inline-deleted name injects [1] into a worksheet & expands chained inlines', () => {
+    const contentTypes = `<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/externalLinks/externalLink1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml"/>
+</Types>`;
+    const wbRels = `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLink" Target="externalLinks/externalLink1.xml"/>
+</Relationships>`;
+    const wbXml = `<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>
+  <externalReferences><externalReference r:id="rId2"/></externalReferences>
+  <definedNames>
+    <definedName name="BaseExt">[1]Budget!$A$1</definedName>
+    <definedName name="DerivedExt">BaseExt+10</definedName>
+  </definedNames>
+</workbook>`;
+    const sheet1Xml = `<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData><row r="1"><c r="A1"><f>2*DerivedExt</f></c></row></sheetData>
+</worksheet>`;
+
+    const bytes = zipSync({
+      '[Content_Types].xml': enc.encode(contentTypes),
+      'xl/workbook.xml': enc.encode(wbXml),
+      'xl/_rels/workbook.xml.rels': enc.encode(wbRels),
+      'xl/worksheets/sheet1.xml': enc.encode(sheet1Xml),
+      'xl/externalLinks/externalLink1.xml': enc.encode('<externalLink/>'),
+    });
+
+    const analysis = analyzeWorkbook(bytes, 'chained-ext.xlsx');
+    const written = writeWorkbookChanges(bytes, {
+      drafts: [],
+      inlineDeletedIds: analysis.names.map((n) => n.id),
+      removeOrphanExternalLinks: true,
+    });
+
+    const outFiles = unzipSync(written.bytes);
+    const outS1 = decodeUtf8(outFiles['xl/worksheets/sheet1.xml']);
+    // Chained inline expanded BaseExt inside DerivedExt AND kept externalLink1 alive!
+    expect(outS1).toContain('<f>2*([1]Budget!$A$1+10)</f>');
+    expect(written.summary.removedExternalLinkCount).toBe(0);
+    expect(outFiles['xl/externalLinks/externalLink1.xml']).toBeDefined();
+  });
+
+  it('scans and rewrites Excel Table calculatedColumnFormula & totalsRowFormula and handles prefixed <x:workbook>', () => {
+    const wbRels = `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`;
+    const s1Rels = `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdT1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/>
+</Relationships>`;
+    const wbXml = `<?xml version="1.0" encoding="UTF-8"?>
+<x:workbook xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <x:sheets><x:sheet name="Sales" sheetId="1" r:id="rId1"/></x:sheets>
+  <x:definedNames>
+    <x:definedName name="VatRate" localSheetId="0">0.13</x:definedName>
+  </x:definedNames>
+</x:workbook>`;
+    const sheet1Xml = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>`;
+    const table1Xml = `<?xml version="1.0" encoding="UTF-8"?>
+<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="SalesTable" displayName="SalesTable" ref="A1:C5">
+  <tableColumns count="2">
+    <tableColumn id="1" name="Amount"/>
+    <tableColumn id="2" name="Tax">
+      <calculatedColumnFormula>SalesTable[[#This Row],[Amount]]*VatRate</calculatedColumnFormula>
+      <totalsRowFormula>SUM([Amount])*VatRate</totalsRowFormula>
+    </tableColumn>
+  </tableColumns>
+</table>`;
+
+    const bytes = zipSync({
+      'xl/workbook.xml': enc.encode(wbXml),
+      'xl/_rels/workbook.xml.rels': enc.encode(wbRels),
+      'xl/worksheets/sheet1.xml': enc.encode(sheet1Xml),
+      'xl/worksheets/_rels/sheet1.xml.rels': enc.encode(s1Rels),
+      'xl/tables/table1.xml': enc.encode(table1Xml),
+    });
+
+    const analysis = analyzeWorkbook(bytes, 'table-prefixed.xlsx');
+    const vat = analysis.names.find((n) => n.name === 'VatRate');
+    expect(vat).toBeDefined();
+    expect(vat?.categories).not.toContain('unused');
+    expect(vat?.references).toHaveLength(2);
+    expect(vat?.references[0].sourceType).toBe('table');
+
+    const drafts = entriesToDrafts(analysis.names);
+    drafts[0].name = 'TaxPct';
+    const written = writeWorkbookChanges(bytes, {
+      drafts,
+      removeOrphanExternalLinks: false,
+    });
+
+    const outFiles = unzipSync(written.bytes);
+    const outWb = decodeUtf8(outFiles['xl/workbook.xml']);
+    const outTable = decodeUtf8(outFiles['xl/tables/table1.xml']);
+    expect(outWb).toContain('<x:definedName name="TaxPct" localSheetId="0">0.13</x:definedName>');
+    expect(outWb).toContain('<x:calcPr fullCalcOnLoad="1"/>');
+    expect(outTable).toContain(
+      '<calculatedColumnFormula>SalesTable[[#This Row],[Amount]]*TaxPct</calculatedColumnFormula>',
+    );
+    expect(outTable).toContain('<totalsRowFormula>SUM([Amount])*TaxPct</totalsRowFormula>');
+  });
+
+  it('emits pivotWarnings when a PivotTable-referenced name is deleted or scope-changed', () => {
+    const bytes = buildFixtureWorkbook();
+    const analysis = analyzeWorkbook(bytes, 'pivot-warn.xlsx');
+    const drafts = entriesToDrafts(analysis.names).filter((d) => d.name !== 'PivotDataSource');
+    const written = writeWorkbookChanges(bytes, {
+      drafts,
+      removeOrphanExternalLinks: false,
+    });
+    expect(written.summary.pivotWarnings).toHaveLength(1);
+    expect(written.summary.pivotWarnings[0]).toMatchObject({
+      oldName: 'PivotDataSource',
+      newName: '',
+    });
+  });
+
+  it('handles 3,000+ defined names, 10,000 value cells, and stores pre-compressed media at level 0', () => {
+    const namesXml: string[] = [];
+    for (let i = 0; i < 3000; i++) {
+      namesXml.push(`<definedName name="Metric_${i}">Sheet1!$A$${i + 1}</definedName>`);
+    }
+    const cellsXml: string[] = [];
+    for (let r = 1; r <= 10000; r++) {
+      if (r <= 100) {
+        cellsXml.push(`<row r="${r}"><c r="A${r}"><f>Metric_${r - 1}*2</f><v>${r}</v></c></row>`);
+      } else {
+        cellsXml.push(`<row r="${r}"><c r="A${r}"><v>${r}</v></c></row>`);
+      }
+    }
+    const wbXml = `<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>
+  <definedNames>${namesXml.join('')}</definedNames>
+</workbook>`;
+    const wbRels = `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`;
+    const sheet1Xml = `<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>${cellsXml.join('')}</sheetData>
+</worksheet>`;
+    const fakePng = new Uint8Array(64 * 1024);
+    for (let i = 0; i < fakePng.length; i++) fakePng[i] = (i * 37) & 0xff;
+
+    const bytes = zipSync({
+      'xl/workbook.xml': enc.encode(wbXml),
+      'xl/_rels/workbook.xml.rels': enc.encode(wbRels),
+      'xl/worksheets/sheet1.xml': enc.encode(sheet1Xml),
+      'xl/media/image1.png': [fakePng, { level: 0 }],
+    });
+
+    const t0 = performance.now();
+    const analysis = analyzeWorkbook(bytes, 'heavy-3000.xlsx');
+    const parseMs = performance.now() - t0;
+    expect(analysis.names).toHaveLength(3000);
+    expect(analysis.names[0].references).toHaveLength(1);
+    expect(analysis.names[500].categories).toContain('unused');
+    expect(parseMs).toBeLessThan(3000);
+
+    expect(isPrecompressedArchiveEntry('xl/media/image1.png')).toBe(true);
+    expect(isPrecompressedArchiveEntry('xl/worksheets/sheet1.xml')).toBe(false);
+
+    const drafts = entriesToDrafts(analysis.names);
+    drafts[0].name = 'Metric_0_Renamed';
+    const written = writeWorkbookChanges(bytes, {
+      drafts,
+      removeOrphanExternalLinks: false,
+    });
+    const outFiles = unzipSync(written.bytes);
+    expect(outFiles['xl/media/image1.png']).toEqual(fakePng);
+    expect(decodeUtf8(outFiles['xl/worksheets/sheet1.xml'])).toContain('Metric_0_Renamed*2');
   });
 });

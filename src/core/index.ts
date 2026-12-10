@@ -1,5 +1,6 @@
 export * from './types';
 export * from './xml';
+export * from './ooxmlZip';
 export * from './nameValidation';
 export * from './formulaTokenizer';
 export * from './ooxmlParser';

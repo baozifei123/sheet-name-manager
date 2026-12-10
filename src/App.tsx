@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { PhysicalPosition, PhysicalSize, getCurrentWindow } from '@tauri-apps/api/window';
 import {
   Bookmark,
+  Clock,
   FileSpreadsheet,
   FileText,
   FolderOpen,
@@ -14,22 +16,32 @@ import {
   ShieldCheck,
   Sparkles,
   UploadCloud,
+  X,
 } from 'lucide-react';
 import {
   DocxError,
   OoxmlError,
-  analyzeDocx,
-  analyzeWorkbook,
   type DocxAnalysis,
   type WorkbookAnalysis,
 } from './core';
+import { analyzeDocxAsync, analyzeWorkbookAsync } from './workers/ooxmlClient';
 import { BatchWorkspace, type BatchWorkbookItem } from './components/BatchWorkspace';
 import { HelpModal } from './components/HelpModal';
 import { LiveWordWorkspace } from './components/LiveWordWorkspace';
 import { LiveWorkspace } from './components/LiveWorkspace';
 import { SingleDocWorkspace } from './components/SingleDocWorkspace';
 import { SingleFileWorkspace } from './components/SingleFileWorkspace';
-import { detectDefaultLocale, dictionaries, type Locale, type Translations } from './i18n';
+import { CopyButton } from './components/shared/CopyButton';
+import { detectDefaultLocale, dictionaries, fmt, type Locale, type Translations } from './i18n';
+import { recordDiagnostic } from './platform/diagnostics';
+import { checkForUpdates, type UpdateCheckResult } from './platform/updateChecker';
+import {
+  clearRecentFiles,
+  loadPreferences,
+  recordRecentFile,
+  savePreferences,
+  type RecentFileEntry,
+} from './platform/preferences';
 import {
   getFileKind,
   isSupportedSpreadsheetName,
@@ -51,12 +63,14 @@ type LiveHostKind = 'spreadsheet' | 'document';
 type SingleTarget =
   | {
       kind: 'spreadsheet';
+      loadSeq: number;
       analysis: WorkbookAnalysis;
       rawBytes: Uint8Array;
       isOpenInApp?: boolean;
     }
   | {
       kind: 'document';
+      loadSeq: number;
       analysis: DocxAnalysis;
       rawBytes: Uint8Array;
       isOpenInApp?: boolean;
@@ -102,30 +116,180 @@ function detectLoadedKind(fileName: string): 'spreadsheet' | 'document' {
 }
 
 export function App() {
-  const [locale, setLocale] = useState<Locale>(detectDefaultLocale);
+  const initialPrefs = useRef(loadPreferences());
+  const [locale, setLocale] = useState<Locale>(
+    () => initialPrefs.current.locale ?? detectDefaultLocale(),
+  );
   const t = dictionaries[locale];
 
   const [mode, setMode] = useState<AppMode>('single');
   const [liveHost, setLiveHost] = useState<LiveHostKind>('spreadsheet');
-  const [pinned, setPinned] = useState(false);
+  const [pinned, setPinned] = useState<boolean>(() => initialPrefs.current.pinned);
+  const [offlineOnly, setOfflineOnly] = useState<boolean>(() => initialPrefs.current.offlineOnly);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>(
+    () => initialPrefs.current.recentFiles,
+  );
   const [showHelp, setShowHelp] = useState(false);
   const [singleTarget, setSingleTarget] = useState<SingleTarget | null>(null);
+  const [singleDirty, setSingleDirty] = useState(false);
+  const singleDirtyRef = useRef(false);
+  const loadSeqRef = useRef(1);
   const [batchItems, setBatchItems] = useState<BatchWorkbookItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
+  useEffect(() => {
+    singleDirtyRef.current = singleDirty;
+  }, [singleDirty]);
+
   const showToast = useCallback(
     (message: string, tone: 'success' | 'info' | 'error' = 'info') => {
+      if (tone === 'error') {
+        recordDiagnostic('ToastError', message);
+      }
       setToast({ message, tone });
     },
     [],
   );
 
+  // Quiet, non-blocking startup update check (strictly skipped when offlineOnly is true)
+  useEffect(() => {
+    if (offlineOnly) {
+      setUpdateInfo({
+        status: 'offline-disabled',
+        currentVersion: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0',
+      });
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void checkForUpdates({ offlineOnly: false }).then((res) => {
+        if (!cancelled) setUpdateInfo(res);
+      });
+    }, 1200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [offlineOnly]);
+
+  const handleToggleOfflineOnly = useCallback((next: boolean) => {
+    setOfflineOnly(next);
+    savePreferences({ offlineOnly: next });
+  }, []);
+
+  const handleManualCheckUpdate = useCallback(async () => {
+    if (offlineOnly) return;
+    setCheckingUpdate(true);
+    try {
+      const res = await checkForUpdates({ offlineOnly: false });
+      setUpdateInfo(res);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, [offlineOnly]);
+
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 5000);
+    const delay = toast.tone === 'error' ? 10000 : 5000;
+    const timer = setTimeout(() => setToast(null), delay);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  // Persist locale whenever changed
+  useEffect(() => {
+    savePreferences({ locale });
+  }, [locale]);
+
+  // Restore saved window bounds & pin state on desktop startup, and persist window changes
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const win = getCurrentWindow();
+    const prefs = initialPrefs.current;
+    if (prefs.pinned) {
+      void setWindowAlwaysOnTop(true).catch(() => {});
+    }
+    if (prefs.windowBounds) {
+      const { width, height, x, y } = prefs.windowBounds;
+      if (width >= 960 && height >= 640) {
+        void win.setSize(new PhysicalSize(width, height)).catch(() => {});
+      }
+      if (typeof x === 'number' && typeof y === 'number' && x >= -100 && y >= -100) {
+        void win.setPosition(new PhysicalPosition(x, y)).catch(() => {});
+      }
+    }
+
+    let saveTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleSaveBounds = () => {
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(async () => {
+        try {
+          const [size, pos] = await Promise.all([win.innerSize(), win.outerPosition()]);
+          if (size.width >= 960 && size.height >= 640) {
+            savePreferences({
+              windowBounds: {
+                width: size.width,
+                height: size.height,
+                x: pos.x,
+                y: pos.y,
+              },
+            });
+          }
+        } catch {
+          // Ignore window bounds read errors
+        }
+      }, 400);
+    };
+
+    const unlisteners: Array<() => void> = [];
+    void win
+      .onResized(() => scheduleSaveBounds())
+      .then((fn) => unlisteners.push(fn))
+      .catch(() => {});
+    void win
+      .onMoved(() => scheduleSaveBounds())
+      .then((fn) => unlisteners.push(fn))
+      .catch(() => {});
+
+    return () => {
+      if (saveTimer) clearTimeout(saveTimer);
+      for (const u of unlisteners) u();
+    };
+  }, []);
+
+  // Guard window close if offline single-file workspace has unsaved changes
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!singleDirtyRef.current) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
+    let unlistenClose: (() => void) | undefined;
+    if (isTauriRuntime()) {
+      const win = getCurrentWindow();
+      void win
+        .onCloseRequested((event) => {
+          if (!singleDirtyRef.current) return;
+          const allow = window.confirm(t.unsavedCloseConfirm);
+          if (!allow) {
+            event.preventDefault();
+          }
+        })
+        .then((fn) => {
+          unlistenClose = fn;
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      unlistenClose?.();
+    };
+  }, [t.unsavedCloseConfirm]);
 
   // Auto-detect open Excel/WPS Spreadsheets OR Word/WPS Writer docs on desktop startup
   useEffect(() => {
@@ -149,13 +313,14 @@ export function App() {
     try {
       await setWindowAlwaysOnTop(next);
       setPinned(next);
+      savePreferences({ pinned: next });
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'error');
     }
   };
 
   const ingestLoadedFiles = useCallback(
-    (loaded: LoadedFile[], preferredMode?: AppMode) => {
+    async (loaded: LoadedFile[], preferredMode?: AppMode) => {
       if (loaded.length === 0) return;
 
       const targetMode =
@@ -164,22 +329,35 @@ export function App() {
         const f = loaded[0];
         const kind = detectLoadedKind(f.fileName);
         try {
+          const seq = ++loadSeqRef.current;
           if (kind === 'document') {
-            const analysis = analyzeDocx(f.bytes, f.fileName, f.filePath);
+            const analysis = await analyzeDocxAsync(f.bytes, f.fileName, f.filePath);
             setSingleTarget({
               kind: 'document',
+              loadSeq: seq,
               analysis,
               rawBytes: f.bytes,
               isOpenInApp: f.isOpenInApp,
             });
           } else {
-            const analysis = analyzeWorkbook(f.bytes, f.fileName, f.filePath);
+            const analysis = await analyzeWorkbookAsync(f.bytes, f.fileName, f.filePath);
             setSingleTarget({
               kind: 'spreadsheet',
+              loadSeq: seq,
               analysis,
               rawBytes: f.bytes,
               isOpenInApp: f.isOpenInApp,
             });
+          }
+          setSingleDirty(false);
+          if (f.filePath) {
+            setRecentFiles(
+              recordRecentFile({
+                filePath: f.filePath,
+                fileName: f.fileName,
+                kind,
+              }),
+            );
           }
           setMode('single');
         } catch (err) {
@@ -188,13 +366,14 @@ export function App() {
         return;
       }
 
-      const parsedItems: BatchWorkbookItem[] = loaded.map((f) => {
+      const parsedItems: BatchWorkbookItem[] = [];
+      for (const f of loaded) {
         const kind = detectLoadedKind(f.fileName);
         const id = `${f.filePath ?? f.fileName}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         try {
           if (kind === 'document') {
-            const docAnalysis = analyzeDocx(f.bytes, f.fileName, f.filePath);
-            return {
+            const docAnalysis = await analyzeDocxAsync(f.bytes, f.fileName, f.filePath);
+            parsedItems.push({
               id,
               kind: 'document',
               fileName: f.fileName,
@@ -202,20 +381,21 @@ export function App() {
               bytes: f.bytes,
               docAnalysis,
               status: 'pending',
-            };
+            });
+          } else {
+            const analysis = await analyzeWorkbookAsync(f.bytes, f.fileName, f.filePath);
+            parsedItems.push({
+              id,
+              kind: 'spreadsheet',
+              fileName: f.fileName,
+              filePath: f.filePath,
+              bytes: f.bytes,
+              analysis,
+              status: 'pending',
+            });
           }
-          const analysis = analyzeWorkbook(f.bytes, f.fileName, f.filePath);
-          return {
-            id,
-            kind: 'spreadsheet',
-            fileName: f.fileName,
-            filePath: f.filePath,
-            bytes: f.bytes,
-            analysis,
-            status: 'pending',
-          };
         } catch (err) {
-          return {
+          parsedItems.push({
             id,
             kind,
             fileName: f.fileName,
@@ -223,11 +403,20 @@ export function App() {
             bytes: f.bytes,
             error: formatOfficeError(err, t),
             status: 'error',
-          };
+          });
         }
-      });
+      }
 
-      setBatchItems((prev) => [...prev, ...parsedItems]);
+      setBatchItems((prev) => {
+        const seen = new Set(prev.map((it) => (it.filePath ?? it.fileName).toLowerCase()));
+        const uniqueNew = parsedItems.filter((it) => {
+          const key = (it.filePath ?? it.fileName).toLowerCase();
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        return [...prev, ...uniqueNew];
+      });
       setMode('batch');
     },
     [mode, showToast, t],
@@ -317,23 +506,45 @@ export function App() {
     }
   };
 
-  const handleLoadDemoSheet = () => {
-    const bytes = generateDemoWorkbookBytes();
-    const analysis = analyzeWorkbook(bytes, '示例财务底稿_2026.xlsm');
-    setSingleTarget({ kind: 'spreadsheet', analysis, rawBytes: bytes, isOpenInApp: false });
-    setMode('single');
+  const handleLoadDemoSheet = async () => {
+    try {
+      const bytes = generateDemoWorkbookBytes();
+      const analysis = await analyzeWorkbookAsync(bytes, '示例财务底稿_2026.xlsm');
+      setSingleTarget({
+        kind: 'spreadsheet',
+        loadSeq: ++loadSeqRef.current,
+        analysis,
+        rawBytes: bytes,
+        isOpenInApp: false,
+      });
+      setSingleDirty(false);
+      setMode('single');
+    } catch (err) {
+      showToast(formatOfficeError(err, t), 'error');
+    }
   };
 
-  const handleLoadDemoDoc = () => {
-    const bytes = generateDemoDocxBytes();
-    const analysis = analyzeDocx(bytes, '示例审计报告模板_2026.docm');
-    setSingleTarget({ kind: 'document', analysis, rawBytes: bytes, isOpenInApp: false });
-    setMode('single');
+  const handleLoadDemoDoc = async () => {
+    try {
+      const bytes = generateDemoDocxBytes();
+      const analysis = await analyzeDocxAsync(bytes, '示例审计报告模板_2026.docm');
+      setSingleTarget({
+        kind: 'document',
+        loadSeq: ++loadSeqRef.current,
+        analysis,
+        rawBytes: bytes,
+        isOpenInApp: false,
+      });
+      setSingleDirty(false);
+      setMode('single');
+    } catch (err) {
+      showToast(formatOfficeError(err, t), 'error');
+    }
   };
 
   return (
     <div
-      className="h-full flex flex-col bg-slate-50 select-none"
+      className="h-full flex flex-col bg-slate-50"
       onDragOver={(e) => {
         e.preventDefault();
         if (!isTauriRuntime()) setIsDragging(true);
@@ -429,10 +640,22 @@ export function App() {
           <button
             type="button"
             onClick={() => setShowHelp(true)}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
+            title={
+              updateInfo?.status === 'update-available'
+                ? fmt(t.updateAvailableBadge, { ver: updateInfo.latestVersion })
+                : t.helpBtn
+            }
+            className="relative inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
           >
             <HelpCircle className="h-3.5 w-3.5 text-amber-400" />
             {t.helpBtn}
+            {updateInfo?.status === 'update-available' && (
+              <span
+                className="ml-0.5 inline-flex items-center rounded-full bg-emerald-500/20 border border-emerald-400/50 px-1.5 py-0 text-[10px] font-medium text-emerald-300"
+              >
+                v{updateInfo.latestVersion}
+              </span>
+            )}
           </button>
 
           <button
@@ -446,61 +669,75 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Content Area */}
+      {/* Main Content Area — keep workspaces mounted via CSS hidden so switching tabs never loses drafts or Live ref caches */}
       <main className="flex-1 min-h-0 relative overflow-hidden flex flex-col">
-        {mode === 'live' ? (
-          <div className="flex-1 min-h-0 flex flex-col">
-            {/* Live Host Sub-Bar: Spreadsheets vs Documents */}
-            <div className="shrink-0 bg-slate-100 border-b border-slate-200 px-5 py-1.5 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setLiveHost('spreadsheet')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
-                  liveHost === 'spreadsheet'
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                {t.liveHostSpreadsheets}
-              </button>
-              <button
-                type="button"
-                onClick={() => setLiveHost('document')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
-                  liveHost === 'document'
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                <FileText className="h-3.5 w-3.5" />
-                {t.liveHostDocuments}
-              </button>
-            </div>
-            <div className="flex-1 min-h-0">
-              {liveHost === 'spreadsheet' ? (
-                <LiveWorkspace
-                  t={t}
-                  onOpenOfflinePath={(p) => void handleOpenOfflineFromLive(p)}
-                  onToast={showToast}
-                />
-              ) : (
-                <LiveWordWorkspace
-                  t={t}
-                  onOpenOfflinePath={(p) => void handleOpenOfflineFromLive(p)}
-                  onToast={showToast}
-                />
-              )}
-            </div>
+        {/* 1. Live Link Workspace (Spreadsheets + Documents kept mounted) */}
+        <div className={mode === 'live' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+          {/* Live Host Sub-Bar: Spreadsheets vs Documents */}
+          <div className="shrink-0 bg-slate-100 border-b border-slate-200 px-5 py-1.5 flex items-center gap-2 select-none">
+            <button
+              type="button"
+              onClick={() => setLiveHost('spreadsheet')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
+                liveHost === 'spreadsheet'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              {t.liveHostSpreadsheets}
+            </button>
+            <button
+              type="button"
+              onClick={() => setLiveHost('document')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
+                liveHost === 'document'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5" />
+              {t.liveHostDocuments}
+            </button>
           </div>
-        ) : mode === 'single' ? (
-          singleTarget ? (
+          <div
+            className={
+              liveHost === 'spreadsheet' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'
+            }
+          >
+            <LiveWorkspace
+              t={t}
+              isActiveView={mode === 'live' && liveHost === 'spreadsheet'}
+              onOpenOfflinePath={(p) => void handleOpenOfflineFromLive(p)}
+              onToast={showToast}
+            />
+          </div>
+          <div
+            className={
+              liveHost === 'document' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'
+            }
+          >
+            <LiveWordWorkspace
+              t={t}
+              isActiveView={mode === 'live' && liveHost === 'document'}
+              onOpenOfflinePath={(p) => void handleOpenOfflineFromLive(p)}
+              onToast={showToast}
+            />
+          </div>
+        </div>
+
+        {/* 2. Single File Workspace */}
+        <div className={mode === 'single' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+          {singleTarget ? (
             singleTarget.kind === 'spreadsheet' ? (
               <SingleFileWorkspace
+                key={`sheet_${singleTarget.loadSeq}`}
                 t={t}
+                isActiveView={mode === 'single'}
                 analysis={singleTarget.analysis}
                 rawBytes={singleTarget.rawBytes}
                 isOpenInApp={singleTarget.isOpenInApp}
+                onDirtyChange={setSingleDirty}
                 onSwitchToLive={() => {
                   setLiveHost('spreadsheet');
                   setMode('live');
@@ -510,10 +747,13 @@ export function App() {
               />
             ) : (
               <SingleDocWorkspace
+                key={`doc_${singleTarget.loadSeq}`}
                 t={t}
+                isActiveView={mode === 'single'}
                 analysis={singleTarget.analysis}
                 rawBytes={singleTarget.rawBytes}
                 isOpenInApp={singleTarget.isOpenInApp}
+                onDirtyChange={setSingleDirty}
                 onSwitchToLive={() => {
                   setLiveHost('document');
                   setMode('live');
@@ -523,7 +763,7 @@ export function App() {
               />
             )
           ) : (
-            <div className="h-full flex flex-col items-center justify-center p-8">
+            <div className="h-full flex flex-col items-center justify-center p-8 overflow-y-auto">
               <div className="w-full max-w-2xl rounded-2xl border-2 border-dashed border-slate-300 bg-white p-10 text-center shadow-xs hover:border-emerald-400 transition">
                 <div className="mx-auto h-14 w-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center mb-4">
                   <UploadCloud className="h-7 w-7 text-emerald-600" />
@@ -563,7 +803,7 @@ export function App() {
                 <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
-                    onClick={handleLoadDemoSheet}
+                    onClick={() => void handleLoadDemoSheet()}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
@@ -571,13 +811,52 @@ export function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={handleLoadDemoDoc}
+                    onClick={() => void handleLoadDemoDoc()}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-900 hover:bg-blue-100"
                   >
                     <FileText className="h-3.5 w-3.5" />
                     {t.loadDemoDocx}
                   </button>
                 </div>
+
+                {isTauriRuntime() && recentFiles.length > 0 && (
+                  <div className="mt-6 pt-4 border-t border-slate-100 text-left">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                        <Clock className="h-3 w-3" />
+                        {t.recentFilesTitle}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearRecentFiles();
+                          setRecentFiles([]);
+                        }}
+                        className="text-[11px] text-slate-400 hover:text-slate-600"
+                      >
+                        {t.clearRecent}
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {recentFiles.map((rf) => (
+                        <button
+                          key={rf.filePath}
+                          type="button"
+                          onClick={() => void handleOpenOfflineFromLive(rf.filePath)}
+                          title={rf.filePath}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-700 hover:bg-emerald-50 hover:border-emerald-300 max-w-[260px]"
+                        >
+                          {rf.kind === 'document' ? (
+                            <FileText className="h-3 w-3 text-blue-600 shrink-0" />
+                          ) : (
+                            <FileSpreadsheet className="h-3 w-3 text-emerald-600 shrink-0" />
+                          )}
+                          <span className="truncate">{rf.fileName}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-400">
                   <span>{t.supportedFormats}</span>
@@ -589,8 +868,11 @@ export function App() {
                 </div>
               </div>
             </div>
-          )
-        ) : (
+          )}
+        </div>
+
+        {/* 3. Batch Audit & Clean Workspace */}
+        <div className={mode === 'batch' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
           <BatchWorkspace
             t={t}
             items={batchItems}
@@ -598,26 +880,31 @@ export function App() {
             onAddFolder={handleOpenFolder}
             onClearAll={() => setBatchItems([])}
             onInspectSingle={(item) => {
+              const seq = ++loadSeqRef.current;
               if (item.kind === 'document' && item.docAnalysis) {
                 setSingleTarget({
                   kind: 'document',
+                  loadSeq: seq,
                   analysis: item.docAnalysis,
                   rawBytes: item.bytes,
                 });
+                setSingleDirty(false);
                 setMode('single');
               } else if (item.analysis) {
                 setSingleTarget({
                   kind: 'spreadsheet',
+                  loadSeq: seq,
                   analysis: item.analysis,
                   rawBytes: item.bytes,
                 });
+                setSingleDirty(false);
                 setMode('single');
               }
             }}
             onUpdateItems={setBatchItems}
             onToast={showToast}
           />
-        )}
+        </div>
 
         {/* Drag Overlay */}
         {isDragging && (
@@ -632,13 +919,25 @@ export function App() {
 
       {/* Help / Quick Start Guide Modal */}
       {showHelp && (
-        <HelpModal t={t} locale={locale} onClose={() => setShowHelp(false)} />
+        <HelpModal
+          t={t}
+          locale={locale}
+          activeMode={mode}
+          offlineOnly={offlineOnly}
+          onToggleOfflineOnly={handleToggleOfflineOnly}
+          updateInfo={updateInfo}
+          checkingUpdate={checkingUpdate}
+          onManualCheckUpdate={() => void handleManualCheckUpdate()}
+          onToast={showToast}
+          onClose={() => setShowHelp(false)}
+        />
       )}
 
-      {/* Toast Notification */}
+      {/* Toast Notification (selectable text + copy on error + manual dismiss) */}
       {toast && (
         <div
-          className={`fixed bottom-4 right-4 z-50 max-w-md rounded-xl px-4 py-3 text-xs font-medium shadow-xl border ${
+          role="status"
+          className={`fixed bottom-4 right-4 z-50 max-w-md rounded-xl px-4 py-3 text-xs font-medium shadow-xl border flex items-start gap-2.5 select-text ${
             toast.tone === 'success'
               ? 'bg-emerald-900 text-white border-emerald-700'
               : toast.tone === 'error'
@@ -646,7 +945,22 @@ export function App() {
                 : 'bg-slate-900 text-white border-slate-700'
           }`}
         >
-          {toast.message}
+          <span className="flex-1 break-words leading-relaxed">{toast.message}</span>
+          {toast.tone === 'error' && (
+            <CopyButton
+              text={toast.message}
+              title={t.copyText}
+              className="text-rose-200 hover:text-white hover:bg-rose-800 shrink-0"
+            />
+          )}
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label={t.close}
+            className="rounded p-0.5 text-white/70 hover:text-white hover:bg-white/10 shrink-0"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
     </div>

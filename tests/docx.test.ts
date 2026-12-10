@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { unzipSync, zipSync } from 'fflate';
 import {
   DEFAULT_DOCX_CLEANUP_RULE,
@@ -10,6 +12,7 @@ import {
   exportBookmarksToJson,
   parseFieldBookmarkRef,
   parseImportedBookmarkFills,
+  rewriteFieldInstruction,
   selectBookmarksForCleanup,
   validateBookmarkName,
   writeDocxChanges,
@@ -239,5 +242,142 @@ describe('docxParser & docxWriter end-to-end', () => {
     expect(fromCsv).toHaveLength(6);
     expect(fromJson).toHaveLength(6);
     expect(fromCsv[0]).toMatchObject({ name: 'ClientName', text: '示例科技有限公司' });
+  });
+
+  it('matches shared TS<->Rust Word field golden parity fixture', () => {
+    const raw = readFileSync(resolve(__dirname, 'fixtures/word-field-parity.json'), 'utf-8');
+    const fixture = JSON.parse(raw) as {
+      parseCases: Array<{
+        instruction: string;
+        expected: { sourceType: string; targetName: string } | null;
+      }>;
+      rewriteCases: Array<{
+        instruction: string;
+        oldName: string;
+        newName: string;
+        expected: string;
+      }>;
+    };
+
+    for (const c of fixture.parseCases) {
+      const actual = parseFieldBookmarkRef(c.instruction);
+      if (c.expected === null) {
+        expect(actual, c.instruction).toBeNull();
+      } else {
+        expect(actual, c.instruction).not.toBeNull();
+        expect(actual?.sourceType, c.instruction).toBe(c.expected.sourceType);
+        expect(actual?.targetName, c.instruction).toBe(c.expected.targetName);
+      }
+    }
+
+    for (const c of fixture.rewriteCases) {
+      const map = new Map([[c.oldName.toLowerCase(), c.newName]]);
+      const res = rewriteFieldInstruction(c.instruction, map);
+      expect(res.changed, c.instruction).toBe(true);
+      expect(res.instruction, c.instruction).toBe(c.expected);
+    }
+  });
+
+  it('hardens $ in fldSimple, empty bookmark outside <w:p>, <w:proofErr> rPr lookback, non-self-closing updateFields, and comments.xml', () => {
+    const docXml = `<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:bookmarkStart w:id="10" w:name="OutsidePara"/><w:bookmarkEnd w:id="10"/>
+    <w:p>
+      <w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:t>金额：</w:t></w:r>
+      <w:proofErr w:type="gramStart"/>
+      <w:bookmarkStart w:id="11" w:name="Amount"/><w:bookmarkEnd w:id="11"/>
+    </w:p>
+    <w:p>
+      <w:fldSimple w:instr='REF Amount \\# "$#,##0.00"'/>
+    </w:p>
+    <w:p>
+      <w:bookmarkStart w:id="12" w:name="HasComment"/>
+      <w:commentRangeStart w:id="1"/><w:r><w:t>带批注</w:t></w:r><w:commentRangeEnd w:id="1"/>
+      <w:bookmarkEnd w:id="12"/>
+    </w:p>
+  </w:body>
+</w:document>`;
+    const commentsXml = `<?xml version="1.0" encoding="UTF-8"?>
+<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:comment w:id="1"><w:p><w:fldSimple w:instr="REF Amount\\h"/></w:p></w:comment>
+</w:comments>`;
+    const settingsXml = `<?xml version="1.0" encoding="UTF-8"?>
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:updateFields w:val="false"></w:updateFields>
+</w:settings>`;
+
+    const bytes = zipSync({
+      'word/document.xml': enc.encode(docXml),
+      'word/comments.xml': enc.encode(commentsXml),
+      'word/settings.xml': enc.encode(settingsXml),
+    });
+
+    const analysis = analyzeDocx(bytes, 'hardened.docx');
+    const outside = analysis.bookmarks.find((b) => b.name === 'OutsidePara');
+    const amount = analysis.bookmarks.find((b) => b.name === 'Amount');
+    const commented = analysis.bookmarks.find((b) => b.name === 'HasComment');
+
+    // Empty bookmark directly under <w:body> MUST be read-only offline
+    expect(outside?.isTextEditable).toBe(false);
+    // Bookmark containing commentRangeStart MUST be read-only offline
+    expect(commented?.isTextEditable).toBe(false);
+    // Amount is inside <w:p> and referenced by both document.xml fldSimple AND comments.xml attached-switch REF
+    expect(amount?.isTextEditable).toBe(true);
+    expect(amount?.references).toHaveLength(2);
+
+    const drafts = bookmarkEntriesToDrafts(analysis.bookmarks).map((d) =>
+      d.name === 'Amount' ? { ...d, name: 'TotalAmt', text: '1,234.56' } : d,
+    );
+    const written = writeDocxChanges(bytes, { drafts });
+    const outFiles = unzipSync(written.bytes);
+    const outDoc = decodeUtf8(outFiles['word/document.xml']);
+    const outComments = decodeUtf8(outFiles['word/comments.xml']);
+    const outSettings = decodeUtf8(outFiles['word/settings.xml']);
+
+    // Currency $ switch in <w:fldSimple> preserved verbatim (no JS String.replace $ corruption)
+    expect(outDoc).toContain('w:instr="REF TotalAmt \\# &quot;$#,##0.00&quot;"');
+    // Inherited <w:rPr> looked past <w:proofErr> back to the preceding run inside <w:p>
+    expect(outDoc).toContain(
+      '<w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:t xml:space="preserve">1,234.56</w:t></w:r>',
+    );
+    // comments.xml attached switch updated too
+    expect(outComments).toContain('REF TotalAmt\\h');
+    // Non-self-closing <w:updateFields></w:updateFields> replaced cleanly without orphan closing tag
+    expect(outSettings).toContain('<w:updateFields w:val="true"/>');
+    expect(outSettings).not.toContain('</w:updateFields>');
+  });
+
+  it('handles 3,000+ bookmarks and preserves embedded media bytes at level 0', () => {
+    const paras: string[] = [];
+    for (let i = 0; i < 3000; i++) {
+      paras.push(
+        `<w:p><w:bookmarkStart w:id="${i}" w:name="BM_${i}"/><w:r><w:t>Val_${i}</w:t></w:r><w:bookmarkEnd w:id="${i}"/></w:p>`,
+      );
+    }
+    const docXml = `<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>${paras.join('')}</w:body>
+</w:document>`;
+    const fakeJpg = new Uint8Array(32 * 1024);
+    for (let i = 0; i < fakeJpg.length; i++) fakeJpg[i] = (i * 19) & 0xff;
+
+    const bytes = zipSync({
+      'word/document.xml': enc.encode(docXml),
+      'word/media/photo1.jpg': [fakeJpg, { level: 0 }],
+    });
+
+    const t0 = performance.now();
+    const analysis = analyzeDocx(bytes, 'heavy-3000.docx');
+    const parseMs = performance.now() - t0;
+    expect(analysis.bookmarks).toHaveLength(3000);
+    expect(parseMs).toBeLessThan(3000);
+
+    const drafts = bookmarkEntriesToDrafts(analysis.bookmarks);
+    drafts[0].text = 'Updated_0';
+    const written = writeDocxChanges(bytes, { drafts });
+    const outFiles = unzipSync(written.bytes);
+    expect(outFiles['word/media/photo1.jpg']).toEqual(fakeJpg);
+    expect(decodeUtf8(outFiles['word/document.xml'])).toContain('Updated_0');
   });
 });

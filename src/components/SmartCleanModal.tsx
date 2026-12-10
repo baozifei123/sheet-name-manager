@@ -1,11 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
-import {
-  DEFAULT_CLEANUP_RULE,
-  type CleanupRule,
-  type DiagnosticCategory,
-} from '../core';
+import type { CleanupRule, DiagnosticCategory } from '../core';
 import { fmt, type Translations } from '../i18n';
+import { loadPreferences, savePreferences } from '../platform/preferences';
+import { ModalShell } from './shared/ModalShell';
+import { VirtualPreviewList } from './shared/VirtualTableSupport';
 
 export interface SmartCleanItem {
   id: string;
@@ -30,7 +29,15 @@ export const SmartCleanModal: React.FC<SmartCleanModalProps> = ({
   onClose,
   onApply,
 }) => {
-  const [rule, setRule] = useState<CleanupRule>(DEFAULT_CLEANUP_RULE);
+  const [rule, setRule] = useState<CleanupRule>(() => loadPreferences().sheetCleanRule);
+
+  const updateRule = (patch: Partial<CleanupRule>) => {
+    setRule((prev) => {
+      const next = { ...prev, ...patch };
+      savePreferences({ sheetCleanRule: next });
+      return next;
+    });
+  };
 
   const matched = useMemo(() => {
     return items.filter((item) => {
@@ -45,9 +52,8 @@ export const SmartCleanModal: React.FC<SmartCleanModalProps> = ({
   }, [items, rule]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[1px] p-4">
-      <div className="w-full max-w-2xl rounded-xl bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh]">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
+    <ModalShell onClose={onClose} ariaLabel={t.smartCleanModalTitle} maxWidthClass="max-w-2xl">
+      <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-amber-600" />
             <h3 className="text-sm font-semibold text-slate-900">{t.smartCleanModalTitle}</h3>
@@ -76,7 +82,7 @@ export const SmartCleanModal: React.FC<SmartCleanModalProps> = ({
                   <input
                     type="checkbox"
                     checked={rule[key]}
-                    onChange={(e) => setRule((r) => ({ ...r, [key]: e.target.checked }))}
+                    onChange={(e) => updateRule({ [key]: e.target.checked })}
                     className="h-4 w-4 mt-0.5 rounded border-slate-300 text-emerald-600"
                   />
                   <span className="text-slate-700">{label}</span>
@@ -95,7 +101,7 @@ export const SmartCleanModal: React.FC<SmartCleanModalProps> = ({
                   <input
                     type="checkbox"
                     checked={rule[key]}
-                    onChange={(e) => setRule((r) => ({ ...r, [key]: e.target.checked }))}
+                    onChange={(e) => updateRule({ [key]: e.target.checked })}
                     className="h-4 w-4 mt-0.5 rounded border-slate-300 text-emerald-600"
                   />
                   <span className="text-slate-700">{label}</span>
@@ -113,12 +119,14 @@ export const SmartCleanModal: React.FC<SmartCleanModalProps> = ({
                 {t.smartCleanEmpty}
               </div>
             ) : (
-              <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-56 overflow-y-auto">
-                {matched.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
-                  >
+              <VirtualPreviewList
+                items={matched}
+                estimateSize={48}
+                maxHeightClass="max-h-56"
+                className="border border-slate-200 rounded-lg"
+                getKey={(item) => item.id}
+                renderItem={(item) => (
+                  <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs border-b border-slate-100">
                     <div className="min-w-0 flex-1">
                       <div className="font-mono font-medium text-slate-900 truncate">
                         {item.name}
@@ -129,8 +137,8 @@ export const SmartCleanModal: React.FC<SmartCleanModalProps> = ({
                     </div>
                     <span className="text-[11px] text-slate-500 shrink-0">{item.scopeName}</span>
                   </div>
-                ))}
-              </div>
+                )}
+              />
             )}
           </div>
         </div>
@@ -152,7 +160,6 @@ export const SmartCleanModal: React.FC<SmartCleanModalProps> = ({
             {t.smartCleanApply} ({matched.length})
           </button>
         </div>
-      </div>
-    </div>
+      </ModalShell>
   );
 };

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { AlertCircle, Info, Lock, X } from 'lucide-react';
 import { validateBookmarkName } from '../core';
 import type { Translations } from '../i18n';
+import { ModalShell } from './shared/ModalShell';
 
 interface BookmarkEditModalProps {
   t: Translations;
@@ -70,9 +71,12 @@ export const BookmarkEditModal: React.FC<BookmarkEditModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[1px] p-4">
-      <div className="w-full max-w-lg rounded-xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
+    <ModalShell
+      onClose={onClose}
+      ariaLabel={mode === 'add' ? t.liveWordAddTitle : t.docxEditTitle}
+      maxWidthClass="max-w-lg"
+    >
+      <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
           <h3 className="text-sm font-semibold text-slate-900">
             {mode === 'add' ? t.liveWordAddTitle : t.docxEditTitle}
           </h3>
@@ -169,7 +173,6 @@ export const BookmarkEditModal: React.FC<BookmarkEditModalProps> = ({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+      </ModalShell>
   );
 };

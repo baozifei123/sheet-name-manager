@@ -96,12 +96,14 @@ pub fn split_com_name(full_name: &str, known_sheets: &[String]) -> (Option<Strin
     if let Some(bang) = find_unquoted_bang(full_name) {
         let raw_prefix = &full_name[..bang];
         let short = full_name[bang + 1..].to_string();
-        let sheet =
-            if raw_prefix.starts_with('\'') && raw_prefix.ends_with('\'') && raw_prefix.len() >= 2 {
-                raw_prefix[1..raw_prefix.len() - 1].replace("''", "'")
-            } else {
-                raw_prefix.to_string()
-            };
+        let sheet = if raw_prefix.starts_with('\'')
+            && raw_prefix.ends_with('\'')
+            && raw_prefix.len() >= 2
+        {
+            raw_prefix[1..raw_prefix.len() - 1].replace("''", "'")
+        } else {
+            raw_prefix.to_string()
+        };
         let matched = known_sheets
             .iter()
             .find(|s| s.eq_ignore_ascii_case(&sheet))
@@ -132,6 +134,50 @@ fn find_unquoted_bang(s: &str) -> Option<usize> {
     None
 }
 
+fn is_cell_reference_like(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+
+    // A1-style: 1..=3 ASCII letters followed by 1..=7 ASCII digits, col 1..=16384 (XFD), row 1..=1048576
+    let mut letter_end = 0usize;
+    while letter_end < bytes.len() && bytes[letter_end].is_ascii_alphabetic() {
+        letter_end += 1;
+    }
+    if (1..=3).contains(&letter_end)
+        && letter_end < bytes.len()
+        && bytes.len() - letter_end <= 7
+        && bytes[letter_end..].iter().all(|b| b.is_ascii_digit())
+    {
+        let mut col: u32 = 0;
+        for &b in &bytes[..letter_end] {
+            col = col * 26 + ((b.to_ascii_uppercase() - b'A') as u32 + 1);
+        }
+        if let Ok(row) = name[letter_end..].parse::<u32>() {
+            if (1..=16_384).contains(&col) && (1..=1_048_576).contains(&row) {
+                return true;
+            }
+        }
+    }
+
+    // R1C1-style: ^[Rr]\d*[Cc]\d*$
+    if matches!(bytes[0], b'R' | b'r') {
+        let mut idx = 1;
+        while idx < bytes.len() && bytes[idx].is_ascii_digit() {
+            idx += 1;
+        }
+        if idx < bytes.len() && matches!(bytes[idx], b'C' | b'c') {
+            idx += 1;
+            if bytes[idx..].iter().all(|b| b.is_ascii_digit()) {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
 /// Quote a sheet name for Excel formula/COM prefix when needed.
 pub fn format_sheet_prefix(sheet: &str) -> String {
     let needs_quote = sheet.is_empty()
@@ -140,7 +186,8 @@ pub fn format_sheet_prefix(sheet: &str) -> String {
             .chars()
             .next()
             .map(|c| c.is_ascii_digit())
-            .unwrap_or(false);
+            .unwrap_or(false)
+        || is_cell_reference_like(sheet);
     if needs_quote {
         format!("'{}'", sheet.replace('\'', "''"))
     } else {
@@ -148,31 +195,39 @@ pub fn format_sheet_prefix(sheet: &str) -> String {
     }
 }
 
-/// Find all defined-name usages inside an Excel formula (without leading '='),
-/// respecting string literals, quoted sheet names, structured table refs, and scope shadowing.
-pub fn find_identifiers_in_formula(
-    formula: &str,
-    candidates: &[LiveNameItem],
-    current_sheet: Option<&str>,
-) -> Vec<FormulaIdentifierHit> {
-    if formula.is_empty() || candidates.is_empty() {
-        return Vec::new();
-    }
+#[derive(Debug, Clone)]
+struct ScannedIdent {
+    /// Byte offset of identifier match start (after optional `_xlfn.`)
+    check_start: usize,
+    /// Byte offset of identifier end
+    end: usize,
+    /// Identifier text without optional `_xlfn.` prefix
+    check_name: String,
+    /// Whether preceded by a `!` qualifier
+    has_bang: bool,
+    /// Local sheet name before `!`, or None if external workbook qualifier (`[1]Sheet1!` / `'[1]Sheet'!`)
+    bang_sheet: Option<String>,
+    /// Start byte offset of sheet qualifier token (when `has_bang` is true)
+    qualifier_start: Option<usize>,
+}
 
-    let mut by_short: HashMap<String, Vec<&LiveNameItem>> = HashMap::new();
-    for item in candidates {
-        by_short
-            .entry(item.short_name.to_lowercase())
-            .or_default()
-            .push(item);
+/// Unified single-pass Excel formula scanner shared by both reference lookup and formula rewriting.
+/// Handles strings, quoted sheets, external brackets `[1]Sheet1!Name`, escaped `']` in structured
+/// table refs, 3D sheet ranges `Sheet1:Sheet3!A1`, cell addresses, and `_xlfn.` prefixes.
+fn scan_formula_identifiers(formula: &str) -> Vec<ScannedIdent> {
+    if formula.is_empty() {
+        return Vec::new();
     }
 
     let chars: Vec<(usize, char)> = formula.char_indices().collect();
     let len = chars.len();
-    let mut i = 0;
-    let mut hits = Vec::new();
+    let mut i = 0usize;
+    let mut out = Vec::new();
+
     let mut prev_non_ws_is_bang = false;
     let mut prev_bang_sheet: Option<String> = None;
+    let mut prev_qualifier_start: Option<usize> = None;
+    let mut prev_token_was_bracket = false;
 
     while i < len {
         let (byte_pos, ch) = chars[i];
@@ -181,7 +236,7 @@ pub fn find_identifiers_in_formula(
             continue;
         }
 
-        // String literal "..."
+        // String literal "..." with "" escape
         if ch == '"' {
             i += 1;
             while i < len {
@@ -197,10 +252,12 @@ pub fn find_identifiers_in_formula(
             }
             prev_non_ws_is_bang = false;
             prev_bang_sheet = None;
+            prev_qualifier_start = None;
+            prev_token_was_bracket = false;
             continue;
         }
 
-        // Quoted sheet prefix '...'
+        // Quoted sheet prefix '...' with '' escape
         if ch == '\'' {
             let start = byte_pos;
             i += 1;
@@ -228,19 +285,31 @@ pub fn find_identifiers_in_formula(
             }
             if j < len && chars[j].1 == '!' {
                 prev_non_ws_is_bang = true;
-                prev_bang_sheet = if inner.contains('[') { None } else { Some(inner) };
+                prev_bang_sheet = if inner.contains('[') || prev_token_was_bracket {
+                    None
+                } else {
+                    Some(inner)
+                };
+                prev_qualifier_start = Some(start);
+                prev_token_was_bracket = false;
                 i = j + 1;
             } else {
                 prev_non_ws_is_bang = false;
                 prev_bang_sheet = None;
+                prev_qualifier_start = None;
+                prev_token_was_bracket = false;
             }
             continue;
         }
 
-        // Bracketed structured ref / external workbook [...]
+        // Bracket block [...] (external workbook [1] or structured table ref with ' escape)
         if ch == '[' {
-            let mut depth = 0;
+            let mut depth = 0i32;
             while i < len {
+                if chars[i].1 == '\'' && i + 1 < len {
+                    i += 2;
+                    continue;
+                }
                 if chars[i].1 == '[' {
                     depth += 1;
                 } else if chars[i].1 == ']' {
@@ -254,6 +323,8 @@ pub fn find_identifiers_in_formula(
             }
             prev_non_ws_is_bang = false;
             prev_bang_sheet = None;
+            prev_qualifier_start = None;
+            prev_token_was_bracket = true;
             continue;
         }
 
@@ -263,7 +334,8 @@ pub fn find_identifiers_in_formula(
             i += 1;
             while i < len {
                 let c = chars[i].1;
-                if c.is_alphanumeric() || c == '_' || c == '.' || c == '$' || c == '?' || c == '\\' {
+                if c.is_alphanumeric() || c == '_' || c == '.' || c == '$' || c == '?' || c == '\\'
+                {
                     i += 1;
                 } else {
                     break;
@@ -276,77 +348,170 @@ pub fn find_identifiers_in_formula(
             while j < len && chars[j].1.is_whitespace() {
                 j += 1;
             }
+
+            // Sheet qualifier before '!' (e.g. Sheet1!Name or [1]Sheet1!Name)
             if j < len && chars[j].1 == '!' {
                 prev_non_ws_is_bang = true;
-                prev_bang_sheet = Some(ident.to_string());
+                prev_bang_sheet = if prev_token_was_bracket {
+                    None
+                } else {
+                    Some(ident.to_string())
+                };
+                prev_qualifier_start = Some(start);
+                prev_token_was_bracket = false;
                 i = j + 1;
                 continue;
             }
+
+            // First sheet of a 3D range (e.g. Sheet1:Sheet3!A1)
+            let mut is_3d_sheet_start = false;
+            if j < len && chars[j].1 == ':' {
+                let mut k = j + 1;
+                while k < len && chars[k].1.is_whitespace() {
+                    k += 1;
+                }
+                if k < len {
+                    if chars[k].1 == '\'' {
+                        k += 1;
+                        while k < len {
+                            if chars[k].1 == '\'' {
+                                if k + 1 < len && chars[k + 1].1 == '\'' {
+                                    k += 2;
+                                    continue;
+                                }
+                                k += 1;
+                                break;
+                            }
+                            k += 1;
+                        }
+                    } else if chars[k].1.is_alphabetic() || chars[k].1 == '_' {
+                        k += 1;
+                        while k < len {
+                            let c = chars[k].1;
+                            if c.is_alphanumeric() || c == '_' || c == '.' {
+                                k += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    while k < len && chars[k].1.is_whitespace() {
+                        k += 1;
+                    }
+                    if k < len && chars[k].1 == '!' {
+                        is_3d_sheet_start = true;
+                    }
+                }
+            }
+
             let is_table_name = j < len && chars[j].1 == '[';
 
-            if !is_table_name && !ident.contains('$') {
-                let (check_start, check_name) = if ident.to_ascii_lowercase().starts_with("_xlfn.") {
+            if !is_3d_sheet_start && !is_table_name && !ident.contains('$') {
+                let (check_start, check_name) = if ident.to_ascii_lowercase().starts_with("_xlfn.")
+                {
                     (start + 6, &ident[6..])
                 } else {
                     (start, ident)
                 };
 
-                if let Some(group) = by_short.get(&check_name.to_lowercase()) {
-                    let matched: Option<&&LiveNameItem> = if prev_non_ws_is_bang {
-                        match &prev_bang_sheet {
-                            None => None, // External workbook qualifier
-                            Some(q_sheet) => group
-                                .iter()
-                                .find(|item| {
-                                    item.scope_sheet
-                                        .as_deref()
-                                        .map(|s| s.eq_ignore_ascii_case(q_sheet))
-                                        .unwrap_or(false)
-                                })
-                                .or_else(|| group.iter().find(|item| item.scope_sheet.is_none())),
-                        }
-                    } else {
-                        current_sheet
-                            .and_then(|cs| {
-                                group.iter().find(|item| {
-                                    item.scope_sheet
-                                        .as_deref()
-                                        .map(|s| s.eq_ignore_ascii_case(cs))
-                                        .unwrap_or(false)
-                                })
-                            })
-                            .or_else(|| group.iter().find(|item| item.scope_sheet.is_none()))
-                    };
-
-                    if let Some(target) = matched {
-                        // Convert UTF-8 byte offsets to UTF-16 code unit indices for JS string slicing
-                        let js_start = formula[..check_start].encode_utf16().count();
-                        let js_end = formula[..end].encode_utf16().count();
-                        hits.push(FormulaIdentifierHit {
-                            target_full_name: target.full_name.clone(),
-                            start: js_start,
-                            end: js_end,
-                        });
-                    }
+                if !is_cell_reference_like(check_name) {
+                    out.push(ScannedIdent {
+                        check_start,
+                        end,
+                        check_name: check_name.to_string(),
+                        has_bang: prev_non_ws_is_bang,
+                        bang_sheet: prev_bang_sheet.clone(),
+                        qualifier_start: prev_qualifier_start,
+                    });
                 }
             }
 
             prev_non_ws_is_bang = false;
             prev_bang_sheet = None;
+            prev_qualifier_start = None;
+            prev_token_was_bracket = false;
             continue;
         }
 
         prev_non_ws_is_bang = false;
         prev_bang_sheet = None;
+        prev_qualifier_start = None;
+        prev_token_was_bracket = false;
         i += 1;
+    }
+
+    out
+}
+
+/// Find all defined-name usages inside an Excel formula (without leading '='),
+/// respecting string literals, quoted sheet names, external brackets, 3D ranges,
+/// structured table refs, and scope shadowing.
+pub fn find_identifiers_in_formula(
+    formula: &str,
+    candidates: &[LiveNameItem],
+    current_sheet: Option<&str>,
+) -> Vec<FormulaIdentifierHit> {
+    if formula.is_empty() || candidates.is_empty() {
+        return Vec::new();
+    }
+
+    let mut by_short: HashMap<String, Vec<&LiveNameItem>> = HashMap::new();
+    for item in candidates {
+        by_short
+            .entry(item.short_name.to_lowercase())
+            .or_default()
+            .push(item);
+    }
+
+    let mut hits = Vec::new();
+    for tok in scan_formula_identifiers(formula) {
+        let Some(group) = by_short.get(&tok.check_name.to_lowercase()) else {
+            continue;
+        };
+
+        let matched: Option<&&LiveNameItem> = if tok.has_bang {
+            match &tok.bang_sheet {
+                None => None, // External workbook qualifier
+                Some(q_sheet) => group
+                    .iter()
+                    .find(|item| {
+                        item.scope_sheet
+                            .as_deref()
+                            .map(|s| s.eq_ignore_ascii_case(q_sheet))
+                            .unwrap_or(false)
+                    })
+                    .or_else(|| group.iter().find(|item| item.scope_sheet.is_none())),
+            }
+        } else {
+            current_sheet
+                .and_then(|cs| {
+                    group.iter().find(|item| {
+                        item.scope_sheet
+                            .as_deref()
+                            .map(|s| s.eq_ignore_ascii_case(cs))
+                            .unwrap_or(false)
+                    })
+                })
+                .or_else(|| group.iter().find(|item| item.scope_sheet.is_none()))
+        };
+
+        if let Some(target) = matched {
+            let js_start = formula[..tok.check_start].encode_utf16().count();
+            let js_end = formula[..tok.end].encode_utf16().count();
+            hits.push(FormulaIdentifierHit {
+                target_full_name: target.full_name.clone(),
+                start: js_start,
+                end: js_end,
+            });
+        }
     }
 
     hits
 }
 
 /// Format a RefersTo body for safe inline substitution into another formula.
-/// Wraps compound expressions (top-level +, -, *, /, ^, &, =, <, >, ,) in parentheses
-/// while keeping atomic cell ranges, constants, and single function calls clean.
+/// Wraps compound expressions (top-level +, -, *, /, ^, &, =, <, >, ,, or range intersection space)
+/// in parentheses while keeping atomic cell ranges, constants, and single function calls clean.
 pub fn format_inline_expression(refers_to: &str) -> String {
     let trimmed = refers_to.trim();
     let body = trimmed.strip_prefix('=').unwrap_or(trimmed).trim();
@@ -359,9 +524,27 @@ pub fn format_inline_expression(refers_to: &str) -> String {
     let mut i = 0;
     let mut paren_depth: i32 = 0;
     let mut has_top_level_op = false;
+    let mut prev_ends_expr = false;
 
     while i < len {
         let ch = chars[i];
+        if ch.is_whitespace() {
+            let mut j = i + 1;
+            while j < len && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if paren_depth == 0 && prev_ends_expr && j < len {
+                let next_ch = chars[j];
+                let next_starts_expr = next_ch.is_alphabetic()
+                    || matches!(next_ch, '_' | '\\' | '$' | '\'' | '[' | '(');
+                if next_starts_expr {
+                    has_top_level_op = true;
+                    break;
+                }
+            }
+            i = j;
+            continue;
+        }
         if ch == '"' {
             i += 1;
             while i < len {
@@ -375,6 +558,7 @@ pub fn format_inline_expression(refers_to: &str) -> String {
                 }
                 i += 1;
             }
+            prev_ends_expr = false;
             continue;
         }
         if ch == '\'' {
@@ -390,18 +574,47 @@ pub fn format_inline_expression(refers_to: &str) -> String {
                 }
                 i += 1;
             }
+            prev_ends_expr = false;
+            continue;
+        }
+        if ch == '[' {
+            let mut depth = 0i32;
+            while i < len {
+                if chars[i] == '\'' && i + 1 < len {
+                    i += 2;
+                    continue;
+                }
+                if chars[i] == '[' {
+                    depth += 1;
+                } else if chars[i] == ']' {
+                    depth -= 1;
+                    if depth == 0 {
+                        i += 1;
+                        break;
+                    }
+                }
+                i += 1;
+            }
+            prev_ends_expr = true;
             continue;
         }
         if ch == '(' {
             paren_depth += 1;
+            prev_ends_expr = false;
         } else if ch == ')' {
             paren_depth = (paren_depth - 1).max(0);
+            prev_ends_expr = true;
         } else if paren_depth == 0
-            && matches!(ch, '+' | '-' | '*' | '/' | '^' | '&' | '=' | '<' | '>' | ',')
+            && matches!(
+                ch,
+                '+' | '-' | '*' | '/' | '^' | '&' | '=' | '<' | '>' | ','
+            )
             && !(i == 0 && (ch == '+' || ch == '-'))
         {
             has_top_level_op = true;
             break;
+        } else {
+            prev_ends_expr = ch.is_alphanumeric() || matches!(ch, '_' | '$' | '%' | '.' | '?');
         }
         i += 1;
     }
@@ -415,6 +628,7 @@ pub fn format_inline_expression(refers_to: &str) -> String {
 
 /// Replace occurrences of a defined name inside a formula with its inlined expression,
 /// always stripping any local sheet qualifier such as `'Sheet2'!LocalTax` or `Sheet1!GlobalTax`.
+#[cfg(test)]
 pub fn rewrite_formula_identifier_inline(
     formula: &str,
     old_short_name: &str,
@@ -430,6 +644,27 @@ pub fn rewrite_formula_identifier_inline(
         None,
         current_sheet,
         true,
+        &[],
+    )
+}
+
+pub fn rewrite_formula_identifier_inline_with_shadows(
+    formula: &str,
+    old_short_name: &str,
+    old_scope_sheet: Option<&str>,
+    inlined_expr: &str,
+    current_sheet: &str,
+    shadowing_sheets: &[String],
+) -> (String, usize) {
+    rewrite_formula_identifier_core(
+        formula,
+        old_short_name,
+        inlined_expr,
+        old_scope_sheet,
+        None,
+        current_sheet,
+        true,
+        shadowing_sheets,
     )
 }
 
@@ -449,6 +684,7 @@ pub fn col_to_letters(mut col: i32) -> String {
 /// 1. Workbook -> Sheet: adds 'TargetSheet'! prefix on other sheets
 /// 2. Sheet -> Workbook: strips old 'OldSheet'! prefix
 /// 3. SheetA -> SheetB: replaces 'SheetA'! with 'SheetB'! (or strips inside SheetB, adds inside SheetA)
+#[cfg(test)]
 pub fn rewrite_formula_identifier(
     formula: &str,
     old_short_name: &str,
@@ -465,9 +701,33 @@ pub fn rewrite_formula_identifier(
         new_scope_sheet,
         current_sheet,
         false,
+        &[],
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn rewrite_formula_identifier_with_shadows(
+    formula: &str,
+    old_short_name: &str,
+    new_short_name: &str,
+    old_scope_sheet: Option<&str>,
+    new_scope_sheet: Option<&str>,
+    current_sheet: &str,
+    shadowing_sheets: &[String],
+) -> (String, usize) {
+    rewrite_formula_identifier_core(
+        formula,
+        old_short_name,
+        new_short_name,
+        old_scope_sheet,
+        new_scope_sheet,
+        current_sheet,
+        false,
+        shadowing_sheets,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn rewrite_formula_identifier_core(
     formula: &str,
     old_short_name: &str,
@@ -476,6 +736,7 @@ fn rewrite_formula_identifier_core(
     new_scope_sheet: Option<&str>,
     current_sheet: &str,
     inline_mode: bool,
+    shadowing_sheets: &[String],
 ) -> (String, usize) {
     let name_changed = old_short_name != new_short_name;
     let scope_changed = match (old_scope_sheet, new_scope_sheet) {
@@ -488,198 +749,71 @@ fn rewrite_formula_identifier_core(
     }
 
     // Fast pre-check (case-insensitive substring) to avoid tokenizing unrelated cells
-    if !formula.to_lowercase().contains(&old_short_name.to_lowercase()) {
+    if !formula
+        .to_lowercase()
+        .contains(&old_short_name.to_lowercase())
+    {
         return (formula.to_string(), 0);
     }
 
-    let chars: Vec<(usize, char)> = formula.char_indices().collect();
-    let len = chars.len();
-    let mut i = 0;
+    let is_shadowed = |sheet: &str| {
+        !sheet.is_empty()
+            && shadowing_sheets
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(sheet))
+    };
+
     let mut replacements: Vec<(usize, usize, String)> = Vec::new();
-    let mut prev_non_ws_is_bang = false;
-    let mut prev_bang_sheet: Option<String> = None;
-    let mut prev_qualifier_start: Option<usize> = None;
-
-    while i < len {
-        let (byte_pos, ch) = chars[i];
-        if ch.is_whitespace() {
-            i += 1;
+    for tok in scan_formula_identifiers(formula) {
+        if !tok.check_name.eq_ignore_ascii_case(old_short_name) {
+            continue;
+        }
+        let scope_matches = match (tok.has_bang, &tok.bang_sheet, old_scope_sheet) {
+            (true, None, _) => false, // External workbook qualifier
+            (true, Some(q_sheet), Some(target_sheet)) => q_sheet.eq_ignore_ascii_case(target_sheet),
+            (true, Some(q_sheet), None) => !is_shadowed(q_sheet),
+            (false, _, Some(target_sheet)) => current_sheet.eq_ignore_ascii_case(target_sheet),
+            (false, _, None) => !is_shadowed(current_sheet),
+        };
+        if !scope_matches {
             continue;
         }
 
-        if ch == '"' {
-            i += 1;
-            while i < len {
-                if chars[i].1 == '"' {
-                    if i + 1 < len && chars[i + 1].1 == '"' {
-                        i += 2;
-                        continue;
-                    }
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            prev_non_ws_is_bang = false;
-            prev_bang_sheet = None;
-            prev_qualifier_start = None;
-            continue;
-        }
-
-        if ch == '\'' {
-            let start = byte_pos;
-            i += 1;
-            while i < len {
-                if chars[i].1 == '\'' {
-                    if i + 1 < len && chars[i + 1].1 == '\'' {
-                        i += 2;
-                        continue;
-                    }
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            let end = if i < len { chars[i].0 } else { formula.len() };
-            let raw = &formula[start..end];
-            let inner = if raw.len() >= 2 {
-                raw[1..raw.len() - 1].replace("''", "'")
+        let (rep_start, replacement) = if inline_mode {
+            let rep_start = if tok.has_bang {
+                tok.qualifier_start.unwrap_or(tok.check_start)
             } else {
-                String::new()
+                tok.check_start
             };
-            let mut j = i;
-            while j < len && chars[j].1.is_whitespace() {
-                j += 1;
-            }
-            if j < len && chars[j].1 == '!' {
-                prev_non_ws_is_bang = true;
-                prev_bang_sheet = if inner.contains('[') { None } else { Some(inner) };
-                prev_qualifier_start = Some(start);
-                i = j + 1;
+            (rep_start, new_short_name.to_string())
+        } else if scope_changed {
+            let rep_start = if tok.has_bang {
+                tok.qualifier_start.unwrap_or(tok.check_start)
             } else {
-                prev_non_ws_is_bang = false;
-                prev_bang_sheet = None;
-                prev_qualifier_start = None;
-            }
-            continue;
-        }
-
-        if ch == '[' {
-            let mut depth = 0;
-            while i < len {
-                if chars[i].1 == '[' {
-                    depth += 1;
-                } else if chars[i].1 == ']' {
-                    depth -= 1;
-                    if depth == 0 {
-                        i += 1;
-                        break;
+                tok.check_start
+            };
+            let rep = match new_scope_sheet {
+                None => new_short_name.to_string(),
+                Some(target_new_sheet) => {
+                    if current_sheet.eq_ignore_ascii_case(target_new_sheet) {
+                        new_short_name.to_string()
+                    } else {
+                        format!(
+                            "{}!{}",
+                            format_sheet_prefix(target_new_sheet),
+                            new_short_name
+                        )
                     }
                 }
-                i += 1;
-            }
-            prev_non_ws_is_bang = false;
-            prev_bang_sheet = None;
-            prev_qualifier_start = None;
-            continue;
+            };
+            (rep_start, rep)
+        } else {
+            (tok.check_start, new_short_name.to_string())
+        };
+
+        if replacement != formula[rep_start..tok.end] {
+            replacements.push((rep_start, tok.end, replacement));
         }
-
-        if ch.is_alphabetic() || ch == '_' || ch == '\\' || ch == '$' {
-            let start = byte_pos;
-            i += 1;
-            while i < len {
-                let c = chars[i].1;
-                if c.is_alphanumeric() || c == '_' || c == '.' || c == '$' || c == '?' || c == '\\' {
-                    i += 1;
-                } else {
-                    break;
-                }
-            }
-            let end = if i < len { chars[i].0 } else { formula.len() };
-            let ident = &formula[start..end];
-
-            let mut j = i;
-            while j < len && chars[j].1.is_whitespace() {
-                j += 1;
-            }
-            if j < len && chars[j].1 == '!' {
-                prev_non_ws_is_bang = true;
-                prev_bang_sheet = Some(ident.to_string());
-                prev_qualifier_start = Some(start);
-                i = j + 1;
-                continue;
-            }
-            let is_table_name = j < len && chars[j].1 == '[';
-
-            if !is_table_name && !ident.contains('$') {
-                let (check_start, check_name) = if ident.to_ascii_lowercase().starts_with("_xlfn.") {
-                    (start + 6, &ident[6..])
-                } else {
-                    (start, ident)
-                };
-
-                if check_name.eq_ignore_ascii_case(old_short_name) {
-                    let scope_matches = match (prev_non_ws_is_bang, &prev_bang_sheet, old_scope_sheet) {
-                        (true, None, _) => false,
-                        (true, Some(q_sheet), Some(target_sheet)) => {
-                            q_sheet.eq_ignore_ascii_case(target_sheet)
-                        }
-                        (true, Some(_), None) => true,
-                        (false, _, Some(target_sheet)) => {
-                            current_sheet.eq_ignore_ascii_case(target_sheet)
-                        }
-                        (false, _, None) => true,
-                    };
-                    if scope_matches {
-                        let (rep_start, replacement) = if inline_mode {
-                            let rep_start = if prev_non_ws_is_bang {
-                                prev_qualifier_start.unwrap_or(check_start)
-                            } else {
-                                check_start
-                            };
-                            (rep_start, new_short_name.to_string())
-                        } else if scope_changed {
-                            let rep_start = if prev_non_ws_is_bang {
-                                prev_qualifier_start.unwrap_or(check_start)
-                            } else {
-                                check_start
-                            };
-                            let rep = match new_scope_sheet {
-                                None => new_short_name.to_string(),
-                                Some(target_new_sheet) => {
-                                    if current_sheet.eq_ignore_ascii_case(target_new_sheet) {
-                                        new_short_name.to_string()
-                                    } else {
-                                        format!(
-                                            "{}!{}",
-                                            format_sheet_prefix(target_new_sheet),
-                                            new_short_name
-                                        )
-                                    }
-                                }
-                            };
-                            (rep_start, rep)
-                        } else {
-                            (check_start, new_short_name.to_string())
-                        };
-
-                        if replacement != formula[rep_start..end] {
-                            replacements.push((rep_start, end, replacement));
-                        }
-                    }
-                }
-            }
-
-            prev_non_ws_is_bang = false;
-            prev_bang_sheet = None;
-            prev_qualifier_start = None;
-            continue;
-        }
-
-        prev_non_ws_is_bang = false;
-        prev_bang_sheet = None;
-        prev_qualifier_start = None;
-        i += 1;
     }
 
     if replacements.is_empty() {
@@ -697,25 +831,12 @@ fn rewrite_formula_identifier_core(
 #[cfg(windows)]
 mod win_com {
     use super::*;
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
-    use windows::core::{BSTR, GUID, PCWSTR};
-    use windows::Win32::Foundation::VARIANT_BOOL;
-    use windows::Win32::System::Com::{
-        CLSIDFromProgID, CoInitializeEx, CoUninitialize, CreateBindCtx, GetRunningObjectTable,
-        IDispatch, IMoniker, COINIT_APARTMENTTHREADED, DISPATCH_FLAGS, DISPATCH_METHOD,
-        DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT, DISPPARAMS,
+    use crate::com_util::{
+        attach_active_app, call_method, enumerate_rot_dispatches, get_indexed, get_prop, put_prop,
+        ComGuard, DispCache, SafeVariant,
     };
-    use windows::Win32::System::Ole::{
-        GetActiveObject, SafeArrayGetDim, SafeArrayGetElement, SafeArrayGetLBound,
-        SafeArrayGetUBound, DISPID_PROPERTYPUT,
-    };
-    use windows::Win32::System::Variant::{
-        VariantClear, VARIANT, VT_ARRAY, VT_BOOL, VT_BSTR, VT_DISPATCH, VT_EMPTY, VT_I4, VT_R8,
-        VT_VARIANT,
-    };
+    use windows::Win32::System::Com::IDispatch;
 
-    const LOCALE_USER_DEFAULT: u32 = 0x0400;
     const XL_CALCULATION_MANUAL: i32 = -4135;
     const XL_CELL_TYPE_FORMULAS: i32 = -4123;
     const XL_CELL_TYPE_ALL_VALIDATION: i32 = -4174;
@@ -726,47 +847,34 @@ mod win_com {
         ("ET.Application", "WPS Spreadsheets"),
     ];
 
-    struct ComGuard {
-        should_uninit: bool,
-    }
-
-    impl ComGuard {
-        fn init() -> Self {
-            unsafe {
-                let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-                Self {
-                    should_uninit: hr.is_ok(),
-                }
-            }
-        }
-    }
-
-    impl Drop for ComGuard {
-        fn drop(&mut self) {
-            if self.should_uninit {
-                unsafe { CoUninitialize() };
-            }
-        }
-    }
-
-    /// RAII guard that suspends ScreenUpdating & auto-calculation during batch formula rewrites,
-    /// guaranteeing restoration even on early return or COM error.
+    /// RAII guard that suspends ScreenUpdating, EnableEvents, and auto-calculation during batch
+    /// formula rewrites, guaranteeing restoration even on early return or COM error.
     struct AppPerfGuard {
         app: IDispatch,
         prev_screen_updating: Option<bool>,
         prev_calculation: Option<i32>,
+        prev_enable_events: Option<bool>,
     }
 
     impl AppPerfGuard {
         fn enter(app: &IDispatch) -> Self {
-            let prev_screen_updating = get_prop(app, "ScreenUpdating").ok().and_then(|v| v.as_bool());
+            let prev_screen_updating = get_prop(app, "ScreenUpdating")
+                .ok()
+                .and_then(|v| v.as_bool());
             let prev_calculation = get_prop(app, "Calculation").ok().and_then(|v| v.as_i32());
+            let prev_enable_events = get_prop(app, "EnableEvents").ok().and_then(|v| v.as_bool());
             let _ = put_prop(app, "ScreenUpdating", SafeVariant::from_bool(false));
-            let _ = put_prop(app, "Calculation", SafeVariant::from_i32(XL_CALCULATION_MANUAL));
+            let _ = put_prop(app, "EnableEvents", SafeVariant::from_bool(false));
+            let _ = put_prop(
+                app,
+                "Calculation",
+                SafeVariant::from_i32(XL_CALCULATION_MANUAL),
+            );
             Self {
                 app: app.clone(),
                 prev_screen_updating,
                 prev_calculation,
+                prev_enable_events,
             }
         }
     }
@@ -776,6 +884,11 @@ mod win_com {
             if let Some(calc) = self.prev_calculation {
                 let _ = put_prop(&self.app, "Calculation", SafeVariant::from_i32(calc));
             }
+            if let Some(ee) = self.prev_enable_events {
+                let _ = put_prop(&self.app, "EnableEvents", SafeVariant::from_bool(ee));
+            } else {
+                let _ = put_prop(&self.app, "EnableEvents", SafeVariant::from_bool(true));
+            }
             if let Some(su) = self.prev_screen_updating {
                 let _ = put_prop(&self.app, "ScreenUpdating", SafeVariant::from_bool(su));
             } else {
@@ -784,248 +897,22 @@ mod win_com {
         }
     }
 
-    struct SafeVariant(VARIANT);
-
-    impl SafeVariant {
-        fn empty() -> Self {
-            Self(VARIANT::default())
-        }
-        fn from_str(s: &str) -> Self {
-            Self(VARIANT::from(BSTR::from(s)))
-        }
-        fn from_i32(v: i32) -> Self {
-            Self(VARIANT::from(v))
-        }
-        fn from_bool(v: bool) -> Self {
-            Self(VARIANT::from(v))
-        }
-
-        fn as_string(&self) -> Option<String> {
-            unsafe {
-                let vt = self.0.Anonymous.Anonymous.vt;
-                if vt == VT_BSTR {
-                    Some(self.0.Anonymous.Anonymous.Anonymous.bstrVal.to_string())
-                } else if vt == VT_I4 {
-                    Some(self.0.Anonymous.Anonymous.Anonymous.lVal.to_string())
-                } else if vt == VT_R8 {
-                    Some(self.0.Anonymous.Anonymous.Anonymous.dblVal.to_string())
-                } else if vt == VT_EMPTY {
-                    Some(String::new())
-                } else {
-                    None
-                }
-            }
-        }
-
-        fn as_i32(&self) -> Option<i32> {
-            unsafe {
-                let vt = self.0.Anonymous.Anonymous.vt;
-                if vt == VT_I4 {
-                    Some(self.0.Anonymous.Anonymous.Anonymous.lVal)
-                } else if vt == VT_R8 {
-                    Some(self.0.Anonymous.Anonymous.Anonymous.dblVal as i32)
-                } else {
-                    None
-                }
-            }
-        }
-
-        fn as_bool(&self) -> Option<bool> {
-            unsafe {
-                let vt = self.0.Anonymous.Anonymous.vt;
-                if vt == VT_BOOL {
-                    let raw: VARIANT_BOOL = self.0.Anonymous.Anonymous.Anonymous.boolVal;
-                    Some(raw.as_bool())
-                } else if vt == VT_I4 {
-                    Some(self.0.Anonymous.Anonymous.Anonymous.lVal != 0)
-                } else {
-                    None
-                }
-            }
-        }
-
-        fn as_dispatch(&self) -> Option<IDispatch> {
-            unsafe {
-                if self.0.Anonymous.Anonymous.vt == VT_DISPATCH {
-                    self.0
-                        .Anonymous
-                        .Anonymous
-                        .Anonymous
-                        .pdispVal
-                        .as_ref()
-                        .cloned()
-                } else {
-                    None
-                }
-            }
-        }
-
-        /// Bulk-read formulas from a Range.Formula VARIANT:
-        /// - Single cell -> VT_BSTR -> vec![(1, 1, formula)]
-        /// - Multi-cell area -> VT_ARRAY | VT_VARIANT (2D 1-based SAFEARRAY) -> vec![(relRow, relCol, formula)]
-        ///
-        /// One single COM IPC reads tens of thousands of cells in milliseconds!
-        fn extract_formula_grid(&self) -> Option<Vec<(i32, i32, String)>> {
-            unsafe {
-                let vt = self.0.Anonymous.Anonymous.vt;
-                if vt == VT_BSTR {
-                    let s = self.0.Anonymous.Anonymous.Anonymous.bstrVal.to_string();
-                    return Some(vec![(1, 1, s)]);
-                }
-                if vt == (VT_ARRAY | VT_VARIANT) {
-                    let psa = self.0.Anonymous.Anonymous.Anonymous.parray;
-                    if psa.is_null() {
-                        return Some(Vec::new());
-                    }
-                    let dim = SafeArrayGetDim(psa);
-                    if dim == 2 {
-                        let r_lo = SafeArrayGetLBound(psa, 1).ok()?;
-                        let r_hi = SafeArrayGetUBound(psa, 1).ok()?;
-                        let c_lo = SafeArrayGetLBound(psa, 2).ok()?;
-                        let c_hi = SafeArrayGetUBound(psa, 2).ok()?;
-                        let mut grid = Vec::with_capacity(((r_hi - r_lo + 1) * (c_hi - c_lo + 1)).max(0) as usize);
-                        for r in r_lo..=r_hi {
-                            for c in c_lo..=c_hi {
-                                let indices = [r, c];
-                                let mut elem = SafeVariant::empty();
-                                if SafeArrayGetElement(
-                                    psa,
-                                    indices.as_ptr(),
-                                    &mut elem.0 as *mut VARIANT as *mut core::ffi::c_void,
-                                )
-                                .is_ok()
-                                {
-                                    if let Some(s) = elem.as_string() {
-                                        if s.starts_with('=') {
-                                            grid.push((r - r_lo + 1, c - c_lo + 1, s));
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        return Some(grid);
-                    }
-                }
-                None
-            }
-        }
+    /// Prefer Excel 365's `Formula2` (preserves dynamic array semantics without injecting `@`),
+    /// falling back gracefully to `Formula` on older Excel / WPS builds.
+    fn get_area_formula_grid(area: &IDispatch) -> Option<Vec<(i32, i32, String)>> {
+        get_prop(area, "Formula2")
+            .ok()
+            .and_then(|v| v.extract_formula_grid())
+            .or_else(|| {
+                get_prop(area, "Formula")
+                    .ok()
+                    .and_then(|v| v.extract_formula_grid())
+            })
     }
 
-    impl Drop for SafeVariant {
-        fn drop(&mut self) {
-            unsafe {
-                let _ = VariantClear(&mut self.0);
-            }
-        }
-    }
-
-    fn to_wide_null(s: &str) -> Vec<u16> {
-        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
-    }
-
-    fn get_dispid(disp: &IDispatch, name: &str) -> Result<i32, String> {
-        let mut wide = to_wide_null(name);
-        let mut dispid: i32 = 0;
-        let ptr = PCWSTR(wide.as_mut_ptr());
-        unsafe {
-            disp.GetIDsOfNames(&GUID::zeroed(), &ptr, 1, LOCALE_USER_DEFAULT, &mut dispid)
-                .map_err(|e| format!("COM GetIDsOfNames({name}) failed: {e}"))?;
-        }
-        Ok(dispid)
-    }
-
-    fn invoke_raw(
-        disp: &IDispatch,
-        name: &str,
-        flags: DISPATCH_FLAGS,
-        args: &mut [SafeVariant],
-        is_put: bool,
-    ) -> Result<SafeVariant, String> {
-        let dispid = get_dispid(disp, name)?;
-        let mut raw_args: Vec<VARIANT> = args
-            .iter()
-            .rev()
-            .map(|v| unsafe { std::ptr::read(&v.0) })
-            .collect();
-        let mut put_dispid = DISPID_PROPERTYPUT;
-        let params = DISPPARAMS {
-            rgvarg: if raw_args.is_empty() {
-                std::ptr::null_mut()
-            } else {
-                raw_args.as_mut_ptr()
-            },
-            rgdispidNamedArgs: if is_put {
-                &mut put_dispid
-            } else {
-                std::ptr::null_mut()
-            },
-            cArgs: raw_args.len() as u32,
-            cNamedArgs: if is_put { 1 } else { 0 },
-        };
-
-        let mut result = SafeVariant::empty();
-        let invoke_res = unsafe {
-            disp.Invoke(
-                dispid,
-                &GUID::zeroed(),
-                LOCALE_USER_DEFAULT,
-                flags,
-                &params,
-                if is_put { None } else { Some(&mut result.0) },
-                None,
-                None,
-            )
-        };
-
-        for v in raw_args {
-            std::mem::forget(v);
-        }
-
-        invoke_res.map_err(|e| format!("COM Invoke({name}) failed: {e}"))?;
-        Ok(result)
-    }
-
-    fn get_prop(disp: &IDispatch, name: &str) -> Result<SafeVariant, String> {
-        invoke_raw(disp, name, DISPATCH_PROPERTYGET, &mut [], false)
-    }
-
-    fn get_indexed(
-        disp: &IDispatch,
-        name: &str,
-        mut args: Vec<SafeVariant>,
-    ) -> Result<SafeVariant, String> {
-        invoke_raw(
-            disp,
-            name,
-            DISPATCH_PROPERTYGET | DISPATCH_METHOD,
-            &mut args,
-            false,
-        )
-    }
-
-    fn call_method(
-        disp: &IDispatch,
-        name: &str,
-        mut args: Vec<SafeVariant>,
-    ) -> Result<SafeVariant, String> {
-        invoke_raw(disp, name, DISPATCH_METHOD, &mut args, false)
-    }
-
-    fn put_prop(disp: &IDispatch, name: &str, val: SafeVariant) -> Result<(), String> {
-        let mut args = vec![val];
-        let _ = invoke_raw(disp, name, DISPATCH_PROPERTYPUT, &mut args, true)?;
-        Ok(())
-    }
-
-    fn attach_active_app(prog_id: &str) -> Option<IDispatch> {
-        let wide = to_wide_null(prog_id);
-        let clsid = unsafe { CLSIDFromProgID(PCWSTR(wide.as_ptr())).ok()? };
-        let mut unk = None;
-        unsafe {
-            GetActiveObject(&clsid, None, &mut unk).ok()?;
-        }
-        let unk = unk?;
-        windows::core::Interface::cast::<IDispatch>(&unk).ok()
+    fn put_cell_formula(cell: &IDispatch, formula_with_eq: &str) -> Result<(), String> {
+        put_prop(cell, "Formula2", SafeVariant::from_str(formula_with_eq))
+            .or_else(|_| put_prop(cell, "Formula", SafeVariant::from_str(formula_with_eq)))
     }
 
     /// Discover all open spreadsheet workbooks across ALL running Excel/WPS processes via the
@@ -1045,15 +932,23 @@ mod win_com {
             let Some(wbs) = wbs_var.as_dispatch() else {
                 continue;
             };
-            let count = get_prop(&wbs, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+            let count = get_prop(&wbs, "Count")
+                .ok()
+                .and_then(|v| v.as_i32())
+                .unwrap_or(0);
+            let mut wbs_cache = DispCache::new(&wbs);
             for i in 1..=count {
-                let Ok(wb_var) = get_indexed(&wbs, "Item", vec![SafeVariant::from_i32(i)]) else {
+                let Ok(wb_var) = wbs_cache.get_indexed("Item", vec![SafeVariant::from_i32(i)])
+                else {
                     continue;
                 };
                 let Some(wb) = wb_var.as_dispatch() else {
                     continue;
                 };
-                let name = get_prop(&wb, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
+                let name = get_prop(&wb, "Name")
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .unwrap_or_default();
                 let full = get_prop(&wb, "FullName")
                     .ok()
                     .and_then(|v| v.as_string())
@@ -1065,56 +960,30 @@ mod win_com {
             }
         }
 
-        // 2. Enumerate Windows Running Object Table (ROT) to catch secondary Excel/WPS instances
-        unsafe {
-            if let (Ok(rot), Ok(bind_ctx)) = (GetRunningObjectTable(0), CreateBindCtx(0)) {
-                if let Ok(enum_moniker) = rot.EnumRunning() {
-                    let mut monikers: [Option<IMoniker>; 1] = [None];
-                    let mut fetched = 0u32;
-                    while enum_moniker.Next(&mut monikers, Some(&mut fetched)).is_ok() && fetched == 1
-                    {
-                        if let Some(moniker) = monikers[0].take() {
-                            let display_name = moniker
-                                .GetDisplayName(&bind_ctx, None)
-                                .ok()
-                                .and_then(|pw| pw.to_string().ok())
-                                .unwrap_or_default();
-                            let lower = display_name.to_ascii_lowercase();
-                            let looks_like_sheet = lower.ends_with(".xlsx")
-                                || lower.ends_with(".xlsm")
-                                || lower.ends_with(".xls")
-                                || lower.ends_with(".xlsb")
-                                || lower.ends_with(".xltx")
-                                || lower.ends_with(".xltm");
-                            if looks_like_sheet {
-                                if let Ok(unk) = rot.GetObject(&moniker) {
-                                    if let Ok(wb) = windows::core::Interface::cast::<IDispatch>(&unk)
-                                    {
-                                        if let Some(app) =
-                                            get_prop(&wb, "Application").ok().and_then(|v| v.as_dispatch())
-                                        {
-                                            let name = get_prop(&wb, "Name")
-                                                .ok()
-                                                .and_then(|v| v.as_string())
-                                                .unwrap_or_default();
-                                            let full = get_prop(&wb, "FullName")
-                                                .ok()
-                                                .and_then(|v| v.as_string())
-                                                .unwrap_or_else(|| display_name.clone());
-                                            let dedup = format!(
-                                                "{}|{}",
-                                                full.to_lowercase(),
-                                                name.to_lowercase()
-                                            );
-                                            if !name.is_empty() && seen.insert(dedup) {
-                                                out.push((format!("ROT:{full}"), app, wb));
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+        // 2. Enumerate Windows Running Object Table (ROT) with CoTaskMemFree cleanup
+        for (display_name, wb) in enumerate_rot_dispatches(|lower| {
+            lower.ends_with(".xlsx")
+                || lower.ends_with(".xlsm")
+                || lower.ends_with(".xls")
+                || lower.ends_with(".xlsb")
+                || lower.ends_with(".xltx")
+                || lower.ends_with(".xltm")
+        }) {
+            if let Some(app) = get_prop(&wb, "Application")
+                .ok()
+                .and_then(|v| v.as_dispatch())
+            {
+                let name = get_prop(&wb, "Name")
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .unwrap_or_default();
+                let full = get_prop(&wb, "FullName")
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .unwrap_or_else(|| display_name.clone());
+                let dedup = format!("{}|{}", full.to_lowercase(), name.to_lowercase());
+                if !name.is_empty() && seen.insert(dedup) {
+                    out.push((format!("ROT:{full}"), app, wb));
                 }
             }
         }
@@ -1137,8 +1006,14 @@ mod win_com {
 
         // Fallback / ROT path: scan all open workbooks across instances
         for (_key, app, wb) in collect_all_open_workbooks() {
-            let name = get_prop(&wb, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
-            let full = get_prop(&wb, "FullName").ok().and_then(|v| v.as_string()).unwrap_or_default();
+            let name = get_prop(&wb, "Name")
+                .ok()
+                .and_then(|v| v.as_string())
+                .unwrap_or_default();
+            let full = get_prop(&wb, "FullName")
+                .ok()
+                .and_then(|v| v.as_string())
+                .unwrap_or_default();
             if name.eq_ignore_ascii_case(workbook_name) || full.eq_ignore_ascii_case(workbook_name)
             {
                 return Ok((app, wb));
@@ -1181,7 +1056,10 @@ mod win_com {
             .ok()
             .and_then(|v| v.as_string())
             .unwrap_or_else(|| name.clone());
-        let saved = get_prop(wb, "Saved").ok().and_then(|v| v.as_bool()).unwrap_or(true);
+        let saved = get_prop(wb, "Saved")
+            .ok()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
         let read_only = get_prop(wb, "ReadOnly")
             .ok()
             .and_then(|v| v.as_bool())
@@ -1227,8 +1105,14 @@ mod win_com {
         for i in 1..=count {
             if let Ok(wb_var) = get_indexed(&wbs, "Item", vec![SafeVariant::from_i32(i)]) {
                 if let Some(wb) = wb_var.as_dispatch() {
-                    let name = get_prop(&wb, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
-                    let full = get_prop(&wb, "FullName").ok().and_then(|v| v.as_string()).unwrap_or_default();
+                    let name = get_prop(&wb, "Name")
+                        .ok()
+                        .and_then(|v| v.as_string())
+                        .unwrap_or_default();
+                    let full = get_prop(&wb, "FullName")
+                        .ok()
+                        .and_then(|v| v.as_string())
+                        .unwrap_or_default();
                     if name.eq_ignore_ascii_case(workbook_name)
                         || full.eq_ignore_ascii_case(workbook_name)
                     {
@@ -1244,11 +1128,28 @@ mod win_com {
         let names = get_prop(wb, "Names")?
             .as_dispatch()
             .ok_or("Workbook.Names unavailable")?;
+        // Fast direct lookup by COM name first
+        if let Ok(n_var) = get_indexed(&names, "Item", vec![SafeVariant::from_str(full_name)]) {
+            if let Some(n_disp) = n_var.as_dispatch() {
+                let actual = get_prop(&n_disp, "Name")
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .unwrap_or_default();
+                if actual.eq_ignore_ascii_case(full_name) {
+                    return Ok(n_disp);
+                }
+            }
+        }
+        // Fallback linear scan (handles quoted/sheet-qualified quirks on WPS)
         let count = get_prop(&names, "Count")?.as_i32().unwrap_or(0);
+        let mut cache = DispCache::new(&names);
         for i in 1..=count {
-            if let Ok(n_var) = get_indexed(&names, "Item", vec![SafeVariant::from_i32(i)]) {
+            if let Ok(n_var) = cache.get_indexed("Item", vec![SafeVariant::from_i32(i)]) {
                 if let Some(n_disp) = n_var.as_dispatch() {
-                    let n = get_prop(&n_disp, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
+                    let n = get_prop(&n_disp, "Name")
+                        .ok()
+                        .and_then(|v| v.as_string())
+                        .unwrap_or_default();
                     if n.eq_ignore_ascii_case(full_name) {
                         return Ok(n_disp);
                     }
@@ -1258,10 +1159,40 @@ mod win_com {
         Err(format!("Defined name not found: {full_name}"))
     }
 
+    /// Build a one-pass O(N) lookup map of lowercase COM Name.Name -> IDispatch for batch operations.
+    fn collect_name_dispatch_map(wb: &IDispatch) -> Result<HashMap<String, IDispatch>, String> {
+        let names = get_prop(wb, "Names")?
+            .as_dispatch()
+            .ok_or("Workbook.Names unavailable")?;
+        let count = get_prop(&names, "Count")?.as_i32().unwrap_or(0);
+        let mut map = HashMap::with_capacity(count.max(0) as usize);
+        let mut cache = DispCache::new(&names);
+        for i in 1..=count {
+            if let Ok(n_var) = cache.get_indexed("Item", vec![SafeVariant::from_i32(i)]) {
+                if let Some(n_disp) = n_var.as_dispatch() {
+                    let n = get_prop(&n_disp, "Name")
+                        .ok()
+                        .and_then(|v| v.as_string())
+                        .unwrap_or_default();
+                    if !n.is_empty() {
+                        map.insert(n.to_lowercase(), n_disp);
+                    }
+                }
+            }
+        }
+        Ok(map)
+    }
+
     fn collect_sheets_and_names(wb: &IDispatch) -> (Vec<String>, Vec<LiveNameItem>) {
         let mut sheets = Vec::new();
-        if let Some(ws_col) = get_prop(wb, "Worksheets").ok().and_then(|v| v.as_dispatch()) {
-            let ws_count = get_prop(&ws_col, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+        if let Some(ws_col) = get_prop(wb, "Worksheets")
+            .ok()
+            .and_then(|v| v.as_dispatch())
+        {
+            let ws_count = get_prop(&ws_col, "Count")
+                .ok()
+                .and_then(|v| v.as_i32())
+                .unwrap_or(0);
             for i in 1..=ws_count {
                 if let Some(ws) = get_indexed(&ws_col, "Item", vec![SafeVariant::from_i32(i)])
                     .ok()
@@ -1276,7 +1207,10 @@ mod win_com {
 
         let mut names = Vec::new();
         if let Some(names_col) = get_prop(wb, "Names").ok().and_then(|v| v.as_dispatch()) {
-            let n_count = get_prop(&names_col, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+            let n_count = get_prop(&names_col, "Count")
+                .ok()
+                .and_then(|v| v.as_i32())
+                .unwrap_or(0);
             for i in 1..=n_count {
                 let Some(n_disp) = get_indexed(&names_col, "Item", vec![SafeVariant::from_i32(i)])
                     .ok()
@@ -1284,7 +1218,10 @@ mod win_com {
                 else {
                     continue;
                 };
-                let full_name = get_prop(&n_disp, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
+                let full_name = get_prop(&n_disp, "Name")
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .unwrap_or_default();
                 if full_name.is_empty() {
                     continue;
                 }
@@ -1292,9 +1229,18 @@ mod win_com {
                     .ok()
                     .and_then(|v| v.as_string())
                     .unwrap_or_default();
-                let refers_to = raw_refers_to.strip_prefix('=').unwrap_or(&raw_refers_to).to_string();
-                let visible = get_prop(&n_disp, "Visible").ok().and_then(|v| v.as_bool()).unwrap_or(true);
-                let comment = get_prop(&n_disp, "Comment").ok().and_then(|v| v.as_string()).unwrap_or_default();
+                let refers_to = raw_refers_to
+                    .strip_prefix('=')
+                    .unwrap_or(&raw_refers_to)
+                    .to_string();
+                let visible = get_prop(&n_disp, "Visible")
+                    .ok()
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let comment = get_prop(&n_disp, "Comment")
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .unwrap_or_default();
 
                 let (scope_sheet, short_name) = split_com_name(&full_name, &sheets);
                 let lower_short = short_name.to_ascii_lowercase();
@@ -1370,7 +1316,8 @@ mod win_com {
 
         // 1. Other defined names referencing defined names
         for dn in &names {
-            let hits = find_identifiers_in_formula(&dn.refers_to, &names, dn.scope_sheet.as_deref());
+            let hits =
+                find_identifiers_in_formula(&dn.refers_to, &names, dn.scope_sheet.as_deref());
             for hit in hits {
                 if hit.target_full_name.eq_ignore_ascii_case(&dn.full_name) {
                     continue;
@@ -1391,8 +1338,14 @@ mod win_com {
         let mut scanned_formula_cells = 0usize;
 
         // 2. Worksheet formula cells + data validations
-        if let Some(ws_col) = get_prop(&wb, "Worksheets").ok().and_then(|v| v.as_dispatch()) {
-            let ws_count = get_prop(&ws_col, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+        if let Some(ws_col) = get_prop(&wb, "Worksheets")
+            .ok()
+            .and_then(|v| v.as_dispatch())
+        {
+            let ws_count = get_prop(&ws_col, "Count")
+                .ok()
+                .and_then(|v| v.as_i32())
+                .unwrap_or(0);
             for i in 1..=ws_count {
                 let Some(ws) = get_indexed(&ws_col, "Item", vec![SafeVariant::from_i32(i)])
                     .ok()
@@ -1400,8 +1353,14 @@ mod win_com {
                 else {
                     continue;
                 };
-                let ws_name = get_prop(&ws, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
-                let Some(used) = get_prop(&ws, "UsedRange").ok().and_then(|v| v.as_dispatch()) else {
+                let ws_name = get_prop(&ws, "Name")
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .unwrap_or_default();
+                let Some(used) = get_prop(&ws, "UsedRange")
+                    .ok()
+                    .and_then(|v| v.as_dispatch())
+                else {
                     continue;
                 };
 
@@ -1414,26 +1373,40 @@ mod win_com {
                 .ok()
                 .and_then(|v| v.as_dispatch())
                 {
-                    if let Some(areas) = get_prop(&formula_cells, "Areas").ok().and_then(|v| v.as_dispatch()) {
-                        let area_count = get_prop(&areas, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+                    if let Some(areas) = get_prop(&formula_cells, "Areas")
+                        .ok()
+                        .and_then(|v| v.as_dispatch())
+                    {
+                        let area_count = get_prop(&areas, "Count")
+                            .ok()
+                            .and_then(|v| v.as_i32())
+                            .unwrap_or(0);
                         for a in 1..=area_count {
-                            let Some(area) = get_indexed(&areas, "Item", vec![SafeVariant::from_i32(a)])
-                                .ok()
-                                .and_then(|v| v.as_dispatch())
+                            let Some(area) =
+                                get_indexed(&areas, "Item", vec![SafeVariant::from_i32(a)])
+                                    .ok()
+                                    .and_then(|v| v.as_dispatch())
                             else {
                                 continue;
                             };
-                            let base_row = get_prop(&area, "Row").ok().and_then(|v| v.as_i32()).unwrap_or(1);
-                            let base_col = get_prop(&area, "Column").ok().and_then(|v| v.as_i32()).unwrap_or(1);
+                            let base_row = get_prop(&area, "Row")
+                                .ok()
+                                .and_then(|v| v.as_i32())
+                                .unwrap_or(1);
+                            let base_col = get_prop(&area, "Column")
+                                .ok()
+                                .and_then(|v| v.as_i32())
+                                .unwrap_or(1);
 
-                            if let Some(grid) = get_prop(&area, "Formula").ok().and_then(|v| v.extract_formula_grid()) {
+                            if let Some(grid) = get_area_formula_grid(&area) {
                                 for (rel_r, rel_c, raw_f) in grid {
                                     if !raw_f.starts_with('=') {
                                         continue;
                                     }
                                     scanned_formula_cells += 1;
                                     let body = &raw_f[1..];
-                                    let hits = find_identifiers_in_formula(body, &names, Some(&ws_name));
+                                    let hits =
+                                        find_identifiers_in_formula(body, &names, Some(&ws_name));
                                     if hits.is_empty() {
                                         continue;
                                     }
@@ -1443,7 +1416,9 @@ mod win_com {
                                         base_row + rel_r - 1
                                     );
                                     for hit in hits {
-                                        if let Some(list) = references_by_name.get_mut(&hit.target_full_name) {
+                                        if let Some(list) =
+                                            references_by_name.get_mut(&hit.target_full_name)
+                                        {
                                             list.push(LiveReferenceItem {
                                                 source_type: "cell".to_string(),
                                                 sheet_name: Some(ws_name.clone()),
@@ -1469,23 +1444,34 @@ mod win_com {
                 .ok()
                 .and_then(|v| v.as_dispatch())
                 {
-                    if let Some(areas) = get_prop(&dv_cells, "Areas").ok().and_then(|v| v.as_dispatch()) {
-                        let area_count = get_prop(&areas, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+                    if let Some(areas) = get_prop(&dv_cells, "Areas")
+                        .ok()
+                        .and_then(|v| v.as_dispatch())
+                    {
+                        let area_count = get_prop(&areas, "Count")
+                            .ok()
+                            .and_then(|v| v.as_i32())
+                            .unwrap_or(0);
                         for a in 1..=area_count {
-                            let Some(area) = get_indexed(&areas, "Item", vec![SafeVariant::from_i32(a)])
-                                .ok()
-                                .and_then(|v| v.as_dispatch())
+                            let Some(area) =
+                                get_indexed(&areas, "Item", vec![SafeVariant::from_i32(a)])
+                                    .ok()
+                                    .and_then(|v| v.as_dispatch())
                             else {
                                 continue;
                             };
                             // Inspect the first cell of each contiguous validation area to avoid scanning 10,000 identical rows
-                            let Some(first_cell) = get_indexed(&area, "Item", vec![SafeVariant::from_i32(1)])
-                                .ok()
-                                .and_then(|v| v.as_dispatch())
+                            let Some(first_cell) =
+                                get_indexed(&area, "Item", vec![SafeVariant::from_i32(1)])
+                                    .ok()
+                                    .and_then(|v| v.as_dispatch())
                             else {
                                 continue;
                             };
-                            let Some(val_obj) = get_prop(&first_cell, "Validation").ok().and_then(|v| v.as_dispatch()) else {
+                            let Some(val_obj) = get_prop(&first_cell, "Validation")
+                                .ok()
+                                .and_then(|v| v.as_dispatch())
+                            else {
                                 continue;
                             };
                             let area_addr = get_indexed(
@@ -1498,16 +1484,21 @@ mod win_com {
                             .unwrap_or_else(|| "Validation".to_string());
 
                             for f_prop in ["Formula1", "Formula2"] {
-                                let Some(raw_f) = get_prop(&val_obj, f_prop).ok().and_then(|v| v.as_string()) else {
+                                let Some(raw_f) =
+                                    get_prop(&val_obj, f_prop).ok().and_then(|v| v.as_string())
+                                else {
                                     continue;
                                 };
                                 let body = raw_f.strip_prefix('=').unwrap_or(&raw_f);
                                 if body.is_empty() {
                                     continue;
                                 }
-                                let hits = find_identifiers_in_formula(body, &names, Some(&ws_name));
+                                let hits =
+                                    find_identifiers_in_formula(body, &names, Some(&ws_name));
                                 for hit in hits {
-                                    if let Some(list) = references_by_name.get_mut(&hit.target_full_name) {
+                                    if let Some(list) =
+                                        references_by_name.get_mut(&hit.target_full_name)
+                                    {
                                         list.push(LiveReferenceItem {
                                             source_type: "dataValidation".to_string(),
                                             sheet_name: Some(ws_name.clone()),
@@ -1531,7 +1522,11 @@ mod win_com {
         })
     }
 
-    pub fn goto_name(host_prog_id: &str, workbook_name: &str, full_name: &str) -> Result<(), String> {
+    pub fn goto_name(
+        host_prog_id: &str,
+        workbook_name: &str,
+        full_name: &str,
+    ) -> Result<(), String> {
         let _guard = ComGuard::init();
         let (_app, wb) = resolve_app_and_workbook(host_prog_id, workbook_name)?;
         let name_obj = find_name_object(&wb, full_name)?;
@@ -1542,7 +1537,10 @@ mod win_com {
             .ok_or("Target range is empty")?;
 
         let _ = call_method(&wb, "Activate", vec![]);
-        if let Some(ws) = get_prop(&range, "Worksheet").ok().and_then(|v| v.as_dispatch()) {
+        if let Some(ws) = get_prop(&range, "Worksheet")
+            .ok()
+            .and_then(|v| v.as_dispatch())
+        {
             let _ = call_method(&ws, "Activate", vec![]);
         }
         let _ = call_method(&range, "Select", vec![]);
@@ -1582,10 +1580,11 @@ mod win_com {
     ) -> Result<usize, String> {
         let _guard = ComGuard::init();
         let (_app, wb) = resolve_app_and_workbook(host_prog_id, workbook_name)?;
+        let by_lower = collect_name_dispatch_map(&wb)?;
         let mut updated = 0usize;
         for full in full_names {
-            if let Ok(obj) = find_name_object(&wb, full) {
-                if put_prop(&obj, "Visible", SafeVariant::from_bool(visible)).is_ok() {
+            if let Some(obj) = by_lower.get(&full.to_lowercase()) {
+                if put_prop(obj, "Visible", SafeVariant::from_bool(visible)).is_ok() {
                     updated += 1;
                 }
             }
@@ -1600,10 +1599,11 @@ mod win_com {
     ) -> Result<usize, String> {
         let _guard = ComGuard::init();
         let (_app, wb) = resolve_app_and_workbook(host_prog_id, workbook_name)?;
+        let by_lower = collect_name_dispatch_map(&wb)?;
         let mut deleted = 0usize;
         for full in full_names {
-            if let Ok(obj) = find_name_object(&wb, full) {
-                if call_method(&obj, "Delete", vec![]).is_ok() {
+            if let Some(obj) = by_lower.get(&full.to_lowercase()) {
+                if call_method(obj, "Delete", vec![]).is_ok() {
                     deleted += 1;
                 }
             }
@@ -1658,7 +1658,10 @@ mod win_com {
         let created = call_method(
             &names_col,
             "Add",
-            vec![SafeVariant::from_str(name), SafeVariant::from_str(&formula_val)],
+            vec![
+                SafeVariant::from_str(name),
+                SafeVariant::from_str(&formula_val),
+            ],
         )?
         .as_dispatch()
         .ok_or("Failed to create defined name via COM")?;
@@ -1688,8 +1691,19 @@ mod win_com {
         let _guard = ComGuard::init();
         let (app, wb) = resolve_app_and_workbook(host_prog_id, workbook_name)?;
         let obj = find_name_object(&wb, old_full_name)?;
-        let (sheets, _) = collect_sheets_and_names(&wb);
+        let (sheets, all_names) = collect_sheets_and_names(&wb);
         let (old_scope_sheet, old_short_name) = split_com_name(old_full_name, &sheets);
+
+        // Sheets that define a local name with the same short name shadow the workbook-scoped name.
+        let shadowing_sheets: Vec<String> = if old_scope_sheet.is_none() {
+            all_names
+                .iter()
+                .filter(|n| n.short_name.eq_ignore_ascii_case(&old_short_name))
+                .filter_map(|n| n.scope_sheet.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let scope_changed = match (&old_scope_sheet, new_scope_sheet) {
             (None, None) => false,
@@ -1737,26 +1751,37 @@ mod win_com {
 
             // 1. Update other defined names' RefersTo formulas
             if let Some(names_col) = get_prop(&wb, "Names").ok().and_then(|v| v.as_dispatch()) {
-                let n_count = get_prop(&names_col, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+                let n_count = get_prop(&names_col, "Count")
+                    .ok()
+                    .and_then(|v| v.as_i32())
+                    .unwrap_or(0);
                 for i in 1..=n_count {
-                    if let Some(other) = get_indexed(&names_col, "Item", vec![SafeVariant::from_i32(i)])
-                        .ok()
-                        .and_then(|v| v.as_dispatch())
+                    if let Some(other) =
+                        get_indexed(&names_col, "Item", vec![SafeVariant::from_i32(i)])
+                            .ok()
+                            .and_then(|v| v.as_dispatch())
                     {
-                        let other_name = get_prop(&other, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
+                        let other_name = get_prop(&other, "Name")
+                            .ok()
+                            .and_then(|v| v.as_string())
+                            .unwrap_or_default();
                         if other_name.eq_ignore_ascii_case(&target_com_name) {
                             continue;
                         }
                         let (other_scope, _) = split_com_name(&other_name, &sheets);
-                        if let Some(raw_f) = get_prop(&other, "RefersTo").ok().and_then(|v| v.as_string()) {
+                        if let Some(raw_f) = get_prop(&other, "RefersTo")
+                            .ok()
+                            .and_then(|v| v.as_string())
+                        {
                             let body = raw_f.strip_prefix('=').unwrap_or(&raw_f);
-                            let (rewritten, count) = rewrite_formula_identifier(
+                            let (rewritten, count) = rewrite_formula_identifier_with_shadows(
                                 body,
                                 &old_short_name,
                                 new_short_name,
                                 old_scope_sheet.as_deref(),
                                 new_scope_sheet,
                                 other_scope.as_deref().unwrap_or(""),
+                                &shadowing_sheets,
                             );
                             if count > 0 {
                                 let _ = put_prop(
@@ -1772,8 +1797,14 @@ mod win_com {
             }
 
             // 2. Update formula cells (protecting CSE array formulas!)
-            if let Some(ws_col) = get_prop(&wb, "Worksheets").ok().and_then(|v| v.as_dispatch()) {
-                let ws_count = get_prop(&ws_col, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+            if let Some(ws_col) = get_prop(&wb, "Worksheets")
+                .ok()
+                .and_then(|v| v.as_dispatch())
+            {
+                let ws_count = get_prop(&ws_col, "Count")
+                    .ok()
+                    .and_then(|v| v.as_i32())
+                    .unwrap_or(0);
                 for i in 1..=ws_count {
                     let Some(ws) = get_indexed(&ws_col, "Item", vec![SafeVariant::from_i32(i)])
                         .ok()
@@ -1781,8 +1812,14 @@ mod win_com {
                     else {
                         continue;
                     };
-                    let ws_name = get_prop(&ws, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
-                    let Some(used) = get_prop(&ws, "UsedRange").ok().and_then(|v| v.as_dispatch()) else {
+                    let ws_name = get_prop(&ws, "Name")
+                        .ok()
+                        .and_then(|v| v.as_string())
+                        .unwrap_or_default();
+                    let Some(used) = get_prop(&ws, "UsedRange")
+                        .ok()
+                        .and_then(|v| v.as_dispatch())
+                    else {
                         continue;
                     };
                     let Ok(formula_cells_var) = call_method(
@@ -1795,30 +1832,38 @@ mod win_com {
                     let Some(formula_cells) = formula_cells_var.as_dispatch() else {
                         continue;
                     };
-                    let Some(areas) = get_prop(&formula_cells, "Areas").ok().and_then(|v| v.as_dispatch()) else {
+                    let Some(areas) = get_prop(&formula_cells, "Areas")
+                        .ok()
+                        .and_then(|v| v.as_dispatch())
+                    else {
                         continue;
                     };
-                    let area_count = get_prop(&areas, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+                    let area_count = get_prop(&areas, "Count")
+                        .ok()
+                        .and_then(|v| v.as_i32())
+                        .unwrap_or(0);
                     for a in 1..=area_count {
-                        let Some(area) = get_indexed(&areas, "Item", vec![SafeVariant::from_i32(a)])
-                            .ok()
-                            .and_then(|v| v.as_dispatch())
+                        let Some(area) =
+                            get_indexed(&areas, "Item", vec![SafeVariant::from_i32(a)])
+                                .ok()
+                                .and_then(|v| v.as_dispatch())
                         else {
                             continue;
                         };
                         // Bulk-read entire area via SAFEARRAY, then only touch cells that actually matched!
-                        if let Some(grid) = get_prop(&area, "Formula").ok().and_then(|v| v.extract_formula_grid()) {
+                        if let Some(grid) = get_area_formula_grid(&area) {
                             for (rel_r, rel_c, raw_f) in grid {
                                 if !raw_f.starts_with('=') {
                                     continue;
                                 }
-                                let (rewritten, count) = rewrite_formula_identifier(
+                                let (rewritten, count) = rewrite_formula_identifier_with_shadows(
                                     &raw_f[1..],
                                     &old_short_name,
                                     new_short_name,
                                     old_scope_sheet.as_deref(),
                                     new_scope_sheet,
                                     &ws_name,
+                                    &shadowing_sheets,
                                 );
                                 if count == 0 {
                                     continue;
@@ -1826,11 +1871,13 @@ mod win_com {
                                 let Some(cell) = get_indexed(
                                     &area,
                                     "Cells",
-                                    vec![SafeVariant::from_i32(rel_r), SafeVariant::from_i32(rel_c)],
+                                    vec![
+                                        SafeVariant::from_i32(rel_r),
+                                        SafeVariant::from_i32(rel_c),
+                                    ],
                                 )
                                 .ok()
-                                .and_then(|v| v.as_dispatch())
-                                else {
+                                .and_then(|v| v.as_dispatch()) else {
                                     continue;
                                 };
                                 let has_array = get_prop(&cell, "HasArray")
@@ -1841,13 +1888,7 @@ mod win_com {
                                     skipped_array_formulas += 1;
                                     continue;
                                 }
-                                if put_prop(
-                                    &cell,
-                                    "Formula",
-                                    SafeVariant::from_str(&format!("={rewritten}")),
-                                )
-                                .is_ok()
-                                {
+                                if put_cell_formula(&cell, &format!("={rewritten}")).is_ok() {
                                     updated_formulas += count;
                                 }
                             }
@@ -1869,10 +1910,16 @@ mod win_com {
     ) -> Result<Option<LiveSelectionInfo>, String> {
         let _guard = ComGuard::init();
         let (app, wb) = resolve_app_and_workbook(host_prog_id, workbook_name)?;
-        let Some(sel) = get_prop(&app, "Selection").ok().and_then(|v| v.as_dispatch()) else {
+        let Some(sel) = get_prop(&app, "Selection")
+            .ok()
+            .and_then(|v| v.as_dispatch())
+        else {
             return Ok(None);
         };
-        let Some(ws) = get_prop(&sel, "Worksheet").ok().and_then(|v| v.as_dispatch()) else {
+        let Some(ws) = get_prop(&sel, "Worksheet")
+            .ok()
+            .and_then(|v| v.as_dispatch())
+        else {
             return Ok(None);
         };
         let Some(sheet_name) = get_prop(&ws, "Name").ok().and_then(|v| v.as_string()) else {
@@ -1880,8 +1927,14 @@ mod win_com {
         };
         // Verify selection belongs to the target workbook (fall back to ActiveSheet selection if same workbook)
         if let Some(parent_wb) = get_prop(&ws, "Parent").ok().and_then(|v| v.as_dispatch()) {
-            let sel_wb_name = get_prop(&parent_wb, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
-            let target_wb_name = get_prop(&wb, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
+            let sel_wb_name = get_prop(&parent_wb, "Name")
+                .ok()
+                .and_then(|v| v.as_string())
+                .unwrap_or_default();
+            let target_wb_name = get_prop(&wb, "Name")
+                .ok()
+                .and_then(|v| v.as_string())
+                .unwrap_or_default();
             if !sel_wb_name.eq_ignore_ascii_case(&target_wb_name) {
                 return Ok(None);
             }
@@ -1922,58 +1975,164 @@ mod win_com {
         let (sheets, all_names) = collect_sheets_and_names(&wb);
         let _perf = AppPerfGuard::enter(&app);
 
+        // Resolve requested targets and topologically expand chained dependencies among them
+        // so deleting [A, B] where A depends on B expands B inside A's inline expression too.
+        struct InlineTargetPlan {
+            full_name: String,
+            short_name: String,
+            scope_sheet: Option<String>,
+            refers_to: String,
+            shadowing_sheets: Vec<String>,
+        }
+
+        let mut plans: Vec<InlineTargetPlan> = full_names
+            .iter()
+            .filter_map(|full| {
+                let target = all_names
+                    .iter()
+                    .find(|n| n.full_name.eq_ignore_ascii_case(full))?;
+                let shadows: Vec<String> = if target.scope_sheet.is_none() {
+                    all_names
+                        .iter()
+                        .filter(|n| n.short_name.eq_ignore_ascii_case(&target.short_name))
+                        .filter_map(|n| n.scope_sheet.clone())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                Some(InlineTargetPlan {
+                    full_name: target.full_name.clone(),
+                    short_name: target.short_name.clone(),
+                    scope_sheet: target.scope_sheet.clone(),
+                    refers_to: target.refers_to.clone(),
+                    shadowing_sheets: shadows,
+                })
+            })
+            .collect();
+
+        if plans.len() > 1 {
+            struct InlineDepSnapshot {
+                full_name: String,
+                short_name: String,
+                scope_sheet: Option<String>,
+                expr: String,
+                shadowing_sheets: Vec<String>,
+            }
+            let max_passes = plans.len().min(16);
+            for _ in 0..max_passes {
+                let mut any_changed = false;
+                let snapshot: Vec<InlineDepSnapshot> = plans
+                    .iter()
+                    .map(|p| InlineDepSnapshot {
+                        full_name: p.full_name.clone(),
+                        short_name: p.short_name.clone(),
+                        scope_sheet: p.scope_sheet.clone(),
+                        expr: format_inline_expression(&p.refers_to),
+                        shadowing_sheets: p.shadowing_sheets.clone(),
+                    })
+                    .collect();
+
+                for plan in &mut plans {
+                    let cur_sheet = plan.scope_sheet.as_deref().unwrap_or("");
+                    for dep in &snapshot {
+                        if dep.full_name.eq_ignore_ascii_case(&plan.full_name) {
+                            continue;
+                        }
+                        let (rewritten, count) = rewrite_formula_identifier_inline_with_shadows(
+                            &plan.refers_to,
+                            &dep.short_name,
+                            dep.scope_sheet.as_deref(),
+                            &dep.expr,
+                            cur_sheet,
+                            &dep.shadowing_sheets,
+                        );
+                        if count > 0 && rewritten != plan.refers_to {
+                            plan.refers_to = rewritten;
+                            any_changed = true;
+                        }
+                    }
+                }
+                if !any_changed {
+                    break;
+                }
+            }
+        }
+
         let mut deleted_count = 0usize;
         let mut updated_formulas = 0usize;
         let mut skipped_array_formulas = 0usize;
 
-        for full in full_names {
-            let Some(target) = all_names
-                .iter()
-                .find(|n| n.full_name.eq_ignore_ascii_case(full))
-            else {
-                continue;
-            };
+        let target_full_set: std::collections::HashSet<String> =
+            plans.iter().map(|p| p.full_name.to_lowercase()).collect();
 
-            let inlined_expr = format_inline_expression(&target.refers_to);
-
-            // 1. Inline inside other defined names
+        // 1. Inline all targets inside surviving defined names in a single pass
+        if !plans.is_empty() {
             if let Some(names_col) = get_prop(&wb, "Names").ok().and_then(|v| v.as_dispatch()) {
-                let n_count = get_prop(&names_col, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+                let n_count = get_prop(&names_col, "Count")
+                    .ok()
+                    .and_then(|v| v.as_i32())
+                    .unwrap_or(0);
+                let mut cache = DispCache::new(&names_col);
                 for i in 1..=n_count {
-                    if let Some(other) = get_indexed(&names_col, "Item", vec![SafeVariant::from_i32(i)])
+                    if let Some(other) = cache
+                        .get_indexed("Item", vec![SafeVariant::from_i32(i)])
                         .ok()
                         .and_then(|v| v.as_dispatch())
                     {
-                        let other_name = get_prop(&other, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
-                        if other_name.eq_ignore_ascii_case(&target.full_name) {
+                        let other_name = get_prop(&other, "Name")
+                            .ok()
+                            .and_then(|v| v.as_string())
+                            .unwrap_or_default();
+                        if target_full_set.contains(&other_name.to_lowercase()) {
                             continue;
                         }
                         let (other_scope, _) = split_com_name(&other_name, &sheets);
-                        if let Some(raw_f) = get_prop(&other, "RefersTo").ok().and_then(|v| v.as_string()) {
-                            let body = raw_f.strip_prefix('=').unwrap_or(&raw_f);
-                            let (rewritten, count) = rewrite_formula_identifier_inline(
-                                body,
-                                &target.short_name,
-                                target.scope_sheet.as_deref(),
-                                &inlined_expr,
-                                other_scope.as_deref().unwrap_or(""),
-                            );
-                            if count > 0 {
-                                let _ = put_prop(
+                        if let Some(raw_f) = get_prop(&other, "RefersTo")
+                            .ok()
+                            .and_then(|v| v.as_string())
+                        {
+                            let mut current = raw_f.strip_prefix('=').unwrap_or(&raw_f).to_string();
+                            let mut total_hits = 0usize;
+                            for plan in &plans {
+                                let expr = format_inline_expression(&plan.refers_to);
+                                let (rewritten, count) =
+                                    rewrite_formula_identifier_inline_with_shadows(
+                                        &current,
+                                        &plan.short_name,
+                                        plan.scope_sheet.as_deref(),
+                                        &expr,
+                                        other_scope.as_deref().unwrap_or(""),
+                                        &plan.shadowing_sheets,
+                                    );
+                                if count > 0 {
+                                    current = rewritten;
+                                    total_hits += count;
+                                }
+                            }
+                            if total_hits > 0
+                                && put_prop(
                                     &other,
                                     "RefersTo",
-                                    SafeVariant::from_str(&format!("={rewritten}")),
-                                );
-                                updated_formulas += count;
+                                    SafeVariant::from_str(&format!("={current}")),
+                                )
+                                .is_ok()
+                            {
+                                updated_formulas += total_hits;
                             }
                         }
                     }
                 }
             }
 
-            // 2. Inline inside worksheet formula cells via SAFEARRAY
-            if let Some(ws_col) = get_prop(&wb, "Worksheets").ok().and_then(|v| v.as_dispatch()) {
-                let ws_count = get_prop(&ws_col, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+            // 2. Inline all targets inside worksheet formula cells in ONE sheet pass via SAFEARRAY
+            if let Some(ws_col) = get_prop(&wb, "Worksheets")
+                .ok()
+                .and_then(|v| v.as_dispatch())
+            {
+                let ws_count = get_prop(&ws_col, "Count")
+                    .ok()
+                    .and_then(|v| v.as_i32())
+                    .unwrap_or(0);
                 for i in 1..=ws_count {
                     let Some(ws) = get_indexed(&ws_col, "Item", vec![SafeVariant::from_i32(i)])
                         .ok()
@@ -1981,8 +2140,14 @@ mod win_com {
                     else {
                         continue;
                     };
-                    let ws_name = get_prop(&ws, "Name").ok().and_then(|v| v.as_string()).unwrap_or_default();
-                    let Some(used) = get_prop(&ws, "UsedRange").ok().and_then(|v| v.as_dispatch()) else {
+                    let ws_name = get_prop(&ws, "Name")
+                        .ok()
+                        .and_then(|v| v.as_string())
+                        .unwrap_or_default();
+                    let Some(used) = get_prop(&ws, "UsedRange")
+                        .ok()
+                        .and_then(|v| v.as_dispatch())
+                    else {
                         continue;
                     };
                     let Ok(formula_cells_var) = call_method(
@@ -1995,40 +2160,60 @@ mod win_com {
                     let Some(formula_cells) = formula_cells_var.as_dispatch() else {
                         continue;
                     };
-                    let Some(areas) = get_prop(&formula_cells, "Areas").ok().and_then(|v| v.as_dispatch()) else {
+                    let Some(areas) = get_prop(&formula_cells, "Areas")
+                        .ok()
+                        .and_then(|v| v.as_dispatch())
+                    else {
                         continue;
                     };
-                    let area_count = get_prop(&areas, "Count").ok().and_then(|v| v.as_i32()).unwrap_or(0);
+                    let area_count = get_prop(&areas, "Count")
+                        .ok()
+                        .and_then(|v| v.as_i32())
+                        .unwrap_or(0);
                     for a in 1..=area_count {
-                        let Some(area) = get_indexed(&areas, "Item", vec![SafeVariant::from_i32(a)])
-                            .ok()
-                            .and_then(|v| v.as_dispatch())
+                        let Some(area) =
+                            get_indexed(&areas, "Item", vec![SafeVariant::from_i32(a)])
+                                .ok()
+                                .and_then(|v| v.as_dispatch())
                         else {
                             continue;
                         };
-                        if let Some(grid) = get_prop(&area, "Formula").ok().and_then(|v| v.extract_formula_grid()) {
+                        if let Some(grid) = get_area_formula_grid(&area) {
                             for (rel_r, rel_c, raw_f) in grid {
                                 if !raw_f.starts_with('=') {
                                     continue;
                                 }
-                                let (rewritten, count) = rewrite_formula_identifier_inline(
-                                    &raw_f[1..],
-                                    &target.short_name,
-                                    target.scope_sheet.as_deref(),
-                                    &inlined_expr,
-                                    &ws_name,
-                                );
-                                if count == 0 {
+                                let mut current = raw_f[1..].to_string();
+                                let mut total_hits = 0usize;
+                                for plan in &plans {
+                                    let expr = format_inline_expression(&plan.refers_to);
+                                    let (rewritten, count) =
+                                        rewrite_formula_identifier_inline_with_shadows(
+                                            &current,
+                                            &plan.short_name,
+                                            plan.scope_sheet.as_deref(),
+                                            &expr,
+                                            &ws_name,
+                                            &plan.shadowing_sheets,
+                                        );
+                                    if count > 0 {
+                                        current = rewritten;
+                                        total_hits += count;
+                                    }
+                                }
+                                if total_hits == 0 {
                                     continue;
                                 }
                                 let Some(cell) = get_indexed(
                                     &area,
                                     "Cells",
-                                    vec![SafeVariant::from_i32(rel_r), SafeVariant::from_i32(rel_c)],
+                                    vec![
+                                        SafeVariant::from_i32(rel_r),
+                                        SafeVariant::from_i32(rel_c),
+                                    ],
                                 )
                                 .ok()
-                                .and_then(|v| v.as_dispatch())
-                                else {
+                                .and_then(|v| v.as_dispatch()) else {
                                     continue;
                                 };
                                 let has_array = get_prop(&cell, "HasArray")
@@ -2039,14 +2224,8 @@ mod win_com {
                                     skipped_array_formulas += 1;
                                     continue;
                                 }
-                                if put_prop(
-                                    &cell,
-                                    "Formula",
-                                    SafeVariant::from_str(&format!("={rewritten}")),
-                                )
-                                .is_ok()
-                                {
-                                    updated_formulas += count;
+                                if put_cell_formula(&cell, &format!("={current}")).is_ok() {
+                                    updated_formulas += total_hits;
                                 }
                             }
                         }
@@ -2054,10 +2233,14 @@ mod win_com {
                 }
             }
 
-            // 3. Delete the defined name object
-            if let Ok(obj) = find_name_object(&wb, full) {
-                if call_method(&obj, "Delete", vec![]).is_ok() {
-                    deleted_count += 1;
+            // 3. Delete all targeted defined names in O(N) via dispatch map
+            if let Ok(by_lower) = collect_name_dispatch_map(&wb) {
+                for plan in &plans {
+                    if let Some(obj) = by_lower.get(&plan.full_name.to_lowercase()) {
+                        if call_method(obj, "Delete", vec![]).is_ok() {
+                            deleted_count += 1;
+                        }
+                    }
                 }
             }
         }
@@ -2112,7 +2295,15 @@ pub fn delete_names(_h: &str, _w: &str, _f: &[String]) -> Result<usize, String> 
     Err("Live Excel/WPS COM link is only available on Windows.".into())
 }
 #[cfg(not(windows))]
-pub fn add_name(_h: &str, _w: &str, _n: &str, _r: &str, _s: Option<&str>, _hi: bool, _c: &str) -> Result<(), String> {
+pub fn add_name(
+    _h: &str,
+    _w: &str,
+    _n: &str,
+    _r: &str,
+    _s: Option<&str>,
+    _hi: bool,
+    _c: &str,
+) -> Result<(), String> {
     Err("Live Excel/WPS COM link is only available on Windows.".into())
 }
 #[cfg(not(windows))]
@@ -2153,7 +2344,10 @@ mod tests {
     #[test]
     fn splits_com_names_with_quotes_and_scopes() {
         let sheets = vec!["利润表".to_string(), "Summary Sheet".to_string()];
-        assert_eq!(split_com_name("Revenue", &sheets), (None, "Revenue".to_string()));
+        assert_eq!(
+            split_com_name("Revenue", &sheets),
+            (None, "Revenue".to_string())
+        );
         assert_eq!(
             split_com_name("利润表!LocalTax", &sheets),
             (Some("利润表".to_string()), "LocalTax".to_string())
@@ -2258,6 +2452,87 @@ mod tests {
         assert_eq!((hits[0].start, hits[0].end), (4, 8));
     }
 
+    #[test]
+    fn matches_shared_excel_formula_golden_parity_fixture() {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct SheetPrefixCase {
+            sheet: String,
+            expected: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct InlineExprCase {
+            refers_to: String,
+            expected: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct RewriteCase {
+            label: String,
+            formula: String,
+            old_name: String,
+            new_name: String,
+            old_scope_sheet: Option<String>,
+            new_scope_sheet: Option<String>,
+            current_sheet: String,
+            shadowing_sheets: Vec<String>,
+            expected_formula: String,
+            expected_count: usize,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct GoldenFixture {
+            sheet_prefix_cases: Vec<SheetPrefixCase>,
+            inline_expression_cases: Vec<InlineExprCase>,
+            rewrite_cases: Vec<RewriteCase>,
+        }
+
+        let raw = include_str!("../../tests/fixtures/excel-formula-parity.json");
+        let fixture: GoldenFixture =
+            serde_json::from_str(raw).expect("failed to parse excel-formula-parity.json");
+
+        for c in &fixture.sheet_prefix_cases {
+            assert_eq!(
+                format_sheet_prefix(&c.sheet),
+                c.expected,
+                "sheetPrefix mismatch for {}",
+                c.sheet
+            );
+        }
+
+        for c in &fixture.inline_expression_cases {
+            assert_eq!(
+                format_inline_expression(&c.refers_to),
+                c.expected,
+                "inlineExpression mismatch for {}",
+                c.refers_to
+            );
+        }
+
+        for c in &fixture.rewrite_cases {
+            let (out, count) = rewrite_formula_identifier_with_shadows(
+                &c.formula,
+                &c.old_name,
+                &c.new_name,
+                c.old_scope_sheet.as_deref(),
+                c.new_scope_sheet.as_deref(),
+                &c.current_sheet,
+                &c.shadowing_sheets,
+            );
+            assert_eq!(
+                out, c.expected_formula,
+                "rewrite formula mismatch: {}",
+                c.label
+            );
+            assert_eq!(
+                count, c.expected_count,
+                "rewrite count mismatch: {}",
+                c.label
+            );
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     #[ignore]
@@ -2276,10 +2551,17 @@ mod tests {
 
         let snap = get_workbook_snapshot(&wb.host_prog_id, &wb.name)
             .expect("get_workbook_snapshot failed");
-        println!("Sheets: {:?}, Names count: {}", snap.sheets, snap.names.len());
+        println!(
+            "Sheets: {:?}, Names count: {}",
+            snap.sheets,
+            snap.names.len()
+        );
         assert!(snap.sheets.iter().any(|s| s == "利润表"));
         assert!(snap.names.iter().any(|n| n.short_name == "Revenue"));
-        assert!(snap.names.iter().any(|n| n.short_name == "HiddenTag" && n.hidden));
+        assert!(snap
+            .names
+            .iter()
+            .any(|n| n.short_name == "HiddenTag" && n.hidden));
 
         let refs = scan_references(&wb.host_prog_id, &wb.name).expect("scan_references failed");
         println!(
@@ -2318,7 +2600,10 @@ mod tests {
             true,
         )
         .expect("edit_name rename failed");
-        println!("Rename result (WPS auto-syncs Name.Name natively): {:?}", edit_res);
+        println!(
+            "Rename result (WPS auto-syncs Name.Name natively): {:?}",
+            edit_res
+        );
 
         // Verify live formula in E2 now references NetRevenue (whether updated natively by WPS or by our fallback)
         let refs_after_rename =
@@ -2329,7 +2614,9 @@ mod tests {
             .expect("NetRevenue refs missing after rename");
         println!("Refs for NetRevenue after rename: {:?}", net_rev_refs);
         assert!(
-            net_rev_refs.iter().any(|r| r.location == "E2" && r.formula == "SUM(NetRevenue)"),
+            net_rev_refs
+                .iter()
+                .any(|r| r.location == "E2" && r.formula == "SUM(NetRevenue)"),
             "Expected E2 formula to become SUM(NetRevenue)"
         );
 
@@ -2352,28 +2639,31 @@ mod tests {
             "Expected >=1 rewritten formula on cross-scope move"
         );
 
-        let inline_res = inline_delete_names(
-            &wb.host_prog_id,
-            &wb.name,
-            &["TotalCost".to_string()],
-        )
-        .expect("inline_delete_names failed");
+        let inline_res =
+            inline_delete_names(&wb.host_prog_id, &wb.name, &["TotalCost".to_string()])
+                .expect("inline_delete_names failed");
         println!("Inline delete result: {:?}", inline_res);
         assert_eq!(inline_res.deleted_count, 1);
         assert!(inline_res.updated_formulas >= 1);
 
-        let snap_after = get_workbook_snapshot(&wb.host_prog_id, &wb.name)
-            .expect("snapshot after edits failed");
+        let snap_after =
+            get_workbook_snapshot(&wb.host_prog_id, &wb.name).expect("snapshot after edits failed");
         assert!(snap_after
             .names
             .iter()
             .any(|n| n.short_name == "LocalRevenue" && n.scope_sheet.as_deref() == Some("利润表")));
-        assert!(snap_after.names.iter().any(|n| n.short_name == "AddedLiveName"));
+        assert!(snap_after
+            .names
+            .iter()
+            .any(|n| n.short_name == "AddedLiveName"));
         assert!(!snap_after.names.iter().any(|n| n.short_name == "TotalCost"));
         // Verify WPS internal _xlfn.* name is safely flagged as built-in!
         for n in &snap_after.names {
             if n.short_name.to_ascii_lowercase().starts_with("_xlfn.") {
-                assert!(n.is_built_in, "_xlfn.* internal name must be protected as built-in");
+                assert!(
+                    n.is_built_in,
+                    "_xlfn.* internal name must be protected as built-in"
+                );
             }
         }
         println!("WPS 12.1 live COM smoke test PASSED completely!");

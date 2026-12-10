@@ -49,9 +49,22 @@ function tokenizeFieldInstruction(instr: string): InstrToken[] {
         innerStart,
         innerEnd,
       });
+    } else if (instr[i] === '\\') {
+      // Field switch token such as \l, \h, \# (stop before whitespace, quote, or another switch)
+      const start = i;
+      i++;
+      while (i < len && !/\s/.test(instr[i]) && instr[i] !== '"' && instr[i] !== '\\') i++;
+      tokens.push({
+        raw: instr.slice(start, i),
+        unquoted: instr.slice(start, i),
+        start,
+        end: i,
+        innerStart: start,
+        innerEnd: i,
+      });
     } else {
       const start = i;
-      while (i < len && !/\s/.test(instr[i])) i++;
+      while (i < len && !/\s/.test(instr[i]) && instr[i] !== '"' && instr[i] !== '\\') i++;
       tokens.push({
         raw: instr.slice(start, i),
         unquoted: instr.slice(start, i),
@@ -158,10 +171,14 @@ export function scanComplexFieldsInXml(xml: string): ComplexFieldSpan[] {
 
   const stack: ActiveField[] = [];
   const tokenRegex =
-    /<w:fldChar\b([^>]*?)\/?>|<w:instrText\b([^>]*?)>([\s\S]*?)<\/w:instrText>/g;
+    /<!--[\s\S]*?-->|<w:fldChar\b((?:[^>"']|"[^"]*"|'[^']*')*?)\/?>|<w:instrText\b((?:[^>"']|"[^"]*"|'[^']*')*?)>([\s\S]*?)<\/w:instrText>/g;
 
   let match: RegExpExecArray | null;
   while ((match = tokenRegex.exec(xml)) !== null) {
+    if (match[1] === undefined && match[2] === undefined) {
+      // XML comment — skipped
+      continue;
+    }
     if (match[1] !== undefined) {
       const attrs = parseAttributes(match[1]);
       const charType = (attrs['w:fldCharType'] ?? attrs['fldCharType'] ?? '').toLowerCase();

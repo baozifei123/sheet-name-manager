@@ -2,7 +2,6 @@ export type Locale = 'zh' | 'en';
 
 export interface Translations {
   appName: string;
-  appSubtitle: string;
   desktopBadge: string;
   webBadge: string;
   modeSingle: string;
@@ -13,7 +12,6 @@ export interface Translations {
   openWithSystem: string;
   dropTitle: string;
   dropSubtitle: string;
-  dropHint: string;
   dropOverlay: string;
   supportedFormats: string;
   privacyNote: string;
@@ -29,7 +27,6 @@ export interface Translations {
   exportCsv: string;
   exportJson: string;
   searchPlaceholder: string;
-  regexMode: string;
   filterAll: string;
   filterError: string;
   filterExternal: string;
@@ -62,6 +59,7 @@ export interface Translations {
   sourceDefinedName: string;
   sourceDataValidation: string;
   sourceConditionalFormatting: string;
+  sourceTable: string;
   sourceChart: string;
   sourcePivotTable: string;
   sourceSparkline: string;
@@ -154,7 +152,6 @@ export interface Translations {
   extLinksEmpty: string;
   extLinkOrphan: string;
   extLinkActive: string;
-  extLinkTarget: string;
   extLinkCleanupNote: string;
   editNameTitle: string;
   addNameTitle: string;
@@ -237,7 +234,6 @@ export interface Translations {
   errInvalidZip: string;
   errMissingWorkbook: string;
   noMatchingNames: string;
-  smartCleanPreview: string;
   smartCleanEmpty: string;
   loadDemoFile: string;
   modeLive: string;
@@ -263,8 +259,6 @@ export interface Translations {
   liveEditRenamedSuccess: string;
   liveDeleteSuccess: string;
   liveAddSuccess: string;
-  liveSmartCleanConfirm: string;
-  liveSmartCleanEmpty: string;
   liveNoDiskFileHint: string;
   undo: string;
   redo: string;
@@ -277,11 +271,49 @@ export interface Translations {
   liveGotoCellTip: string;
   liveGotoCellSuccess: string;
   liveSkippedArrayNotice: string;
+  // v2.2 Batch 3 additions & domain-accurate copy
+  copyText: string;
+  copiedToast: string;
+  invalidRegexHint: string;
+  saveCreateBackupLabel: string;
+  savePivotWarningsTitle: string;
+  unsavedCloseConfirm: string;
+  exportSavedToast: string;
+  recentFilesTitle: string;
+  clearRecent: string;
+  liveRefsStaleBanner: string;
+  liveRefsUnscannedDeleteTitle: string;
+  liveRefsUnscannedDeleteBody: string;
+  liveScanAndContinue: string;
+  liveSkipScanForceDelete: string;
+  liveAutoScanningNotice: string;
+  docxSearchPlaceholder: string;
+  docxInspectorEmpty: string;
+  docxReferencesTitle: string;
+  docxNoReferences: string;
+  docxOpenInAppWarning: string;
+  docxSmartCleanMatchesCount: string;
+  docxNoMatchingBookmarks: string;
+  offlineOnlyMode: string;
+  // v2.2 Batch 4 diagnostics & update check
+  crashTitle: string;
+  crashDesc: string;
+  crashReloadBtn: string;
+  copyDiagnosticsBtn: string;
+  diagnosticsCopiedToast: string;
+  diagnosticsPrivacyNote: string;
+  updateCheckBtn: string;
+  updateChecking: string;
+  updateUpToDate: string;
+  updateAvailableBadge: string;
+  updateAvailableDesc: string;
+  updateOpenReleaseBtn: string;
+  updateOfflineDisabledHint: string;
+  updateCheckFailed: string;
 }
 
 const zh: Translations = {
   appName: 'Office·WPS 名称书签助手',
-  appSubtitle: '表格定义名称 & 文档书签 实时联动与批量清理',
   desktopBadge: '桌面版 · 本地运行',
   webBadge: '纯本地 · 零上传',
   modeSingle: '单文件管理',
@@ -292,7 +324,6 @@ const zh: Translations = {
   openWithSystem: '用 Office / WPS 打开',
   dropTitle: '拖入 .xlsx/.xlsm 表格或 .docx/.docm 文档，或点击下方打开',
   dropSubtitle: '100% 本地无损外科手术写回，完整保留样式、排版、公式、图表、透视表与 VBA 宏',
-  dropHint: '支持 Excel / Word / WPS（.xlsx / .xlsm / .docx / .docm）',
   dropOverlay: '松开鼠标导入 Office 文件',
   supportedFormats: '支持 .xlsx · .xlsm · .docx · .docm',
   privacyNote: '全程离线本地处理，数据绝不离开你的电脑',
@@ -308,7 +339,6 @@ const zh: Translations = {
   exportCsv: '导出 CSV',
   exportJson: '导出 JSON',
   searchPlaceholder: '搜索名称、引用位置或备注...',
-  regexMode: '正则',
   filterAll: '全部',
   filterError: '报错断链',
   filterExternal: '外部链接',
@@ -341,6 +371,7 @@ const zh: Translations = {
   sourceDefinedName: '其他名称公式',
   sourceDataValidation: '数据验证',
   sourceConditionalFormatting: '条件格式',
+  sourceTable: '超级表公式',
   sourceChart: '图表系列公式',
   sourcePivotTable: '透视表数据源',
   sourceSparkline: '迷你图数据源',
@@ -433,7 +464,6 @@ const zh: Translations = {
   extLinksEmpty: '当前工作簿未注册任何外部工作簿链接（externalLinks）',
   extLinkOrphan: '已孤立（保存时可根除）',
   extLinkActive: '仍有 {n} 处引用',
-  extLinkTarget: '外部目标',
   extLinkCleanupNote: '开启「根除孤立外链」后，保存时会自动移除无引用的 externalLink 注册并重排剩余序号，彻底消除打开弹窗。',
   editNameTitle: '编辑定义名称',
   addNameTitle: '新建定义名称',
@@ -500,12 +530,12 @@ const zh: Translations = {
   batchInspectSingle: '进入管理',
   batchColFile: '文件',
   batchColHealth: '健康分',
-  batchColNames: '名称数',
+  batchColNames: '条目数',
   batchColIssues: '问题分布',
   batchColToClean: '拟清理',
   batchColStatus: '状态',
-  batchEmptyTitle: '拖入多个表格文件或扫描整个文件夹',
-  batchEmptySubtitle: '一键体检所有底稿/报表的健康分、断链与幽灵外部链接，批量无损清理并生成审计报告',
+  batchEmptyTitle: '拖入多个表格 / 文档文件或扫描整个文件夹',
+  batchEmptySubtitle: '一键体检所有 Excel 表格与 Word 文档的健康分、断链与垃圾书签，批量无损清理并生成审计报告',
   batchDoneToast: '批量处理完成：清理 {cleaned} 个文件，跳过 {skipped} 个，失败 {errors} 个',
   statusPending: '待处理',
   statusCleaned: '已清理',
@@ -516,7 +546,6 @@ const zh: Translations = {
   errInvalidZip: '无法解析文件：不是有效的 OOXML 表格压缩包。',
   errMissingWorkbook: '压缩包缺少 xl/workbook.xml，请确认这是有效的 Excel/WPS 表格文件。',
   noMatchingNames: '没有匹配当前筛选条件的名称',
-  smartCleanPreview: '根据安全清理规则（报错断链 + 外部链接，自动保护内置名与仍在引用项），找到 {n} 个可安全清理的名称，是否移入待删除列表？',
   smartCleanEmpty: '体检通过！未发现可一键清理的报错断链或未引用外部链接名称。',
   loadDemoFile: '加载内置示例表格体验',
   modeLive: '实时联动',
@@ -542,8 +571,6 @@ const zh: Translations = {
   liveEditRenamedSuccess: '已实时重命名为 {name}（同步改写 {count} 处公式）',
   liveDeleteSuccess: '已实时删除 {n} 个名称',
   liveAddSuccess: '已实时创建名称 {name}',
-  liveSmartCleanConfirm: '找到 {n} 个报错断链或外部链接名称（已自动排除内置保留名），是否立即从当前打开的表格内存中删除？',
-  liveSmartCleanEmpty: '当前打开的表格里没有可一键清理的报错断链或外部链接名称。',
   liveNoDiskFileHint: '该工作簿尚未保存到硬盘，请先保存一次后再转入离线深度体检。',
   undo: '撤销',
   redo: '重做',
@@ -556,11 +583,47 @@ const zh: Translations = {
   liveGotoCellTip: '点击在表格中选中此单元格',
   liveGotoCellSuccess: '已跳转到 {sheet}!{addr}',
   liveSkippedArrayNotice: '（为防损坏，跳过 {n} 个传统数组公式）',
+  copyText: '复制',
+  copiedToast: '已复制到剪贴板',
+  invalidRegexHint: '正则表达式语法无效',
+  saveCreateBackupLabel: '覆盖原文件时自动保留一份 .bak 备份（推荐）',
+  savePivotWarningsTitle: '透视表数据源提醒（需在 Excel/WPS 中复核）',
+  unsavedCloseConfirm: '当前单文件仍有未保存的离线修改，确定直接关闭窗口吗？',
+  exportSavedToast: '已导出至 {file}',
+  recentFilesTitle: '最近打开',
+  clearRecent: '清空',
+  liveRefsStaleBanner: '表格已发生编辑，当前引用反查结果可能已过时',
+  liveRefsUnscannedDeleteTitle: '尚未完成全表引用反查',
+  liveRefsUnscannedDeleteBody: '当前尚未扫描工作簿公式与数据验证引用（或缓存已过时）。直接删除可能误删活跃引用导致 #NAME? 错误，建议先自动反查再决定是否使用内联还原。',
+  liveScanAndContinue: '立即反查并继续（推荐）',
+  liveSkipScanForceDelete: '跳过反查直接删除',
+  liveAutoScanningNotice: '正在执行安全前置引用反查...',
+  docxSearchPlaceholder: '搜索书签名、正文预览或文档位置...',
+  docxInspectorEmpty: '点击左侧任意书签，查看正文内容与交叉引用/超链接位置',
+  docxReferencesTitle: '交叉引用与超链接反查（REF / PAGEREF / NOTEREF / HYPERLINK）',
+  docxNoReferences: '未在正文、页眉页脚、脚注、尾注或批注中发现指向该书签的交叉引用或内部超链接',
+  docxOpenInAppWarning: '检测到该文档正在 Word / WPS 中打开：当前读取的是上次保存（Ctrl+S）时的磁盘版本；导出时将另存为新文件。如需实时同步并滚动定位，请切换到「实时联动」模式。',
+  docxSmartCleanMatchesCount: '命中 {n} 个待清理书签',
+  docxNoMatchingBookmarks: '没有匹配当前筛选条件的书签',
+  offlineOnlyMode: '纯离线模式（禁用联网更新检查）',
+  crashTitle: '界面遇到意外错误',
+  crashDesc: '当前视图发生未捕获异常，你的原始办公文档与表格文件均未受影响。可以重新加载界面，或复制脱敏诊断包用于反馈排查。',
+  crashReloadBtn: '重新加载界面',
+  copyDiagnosticsBtn: '复制脱敏诊断包',
+  diagnosticsCopiedToast: '已复制脱敏诊断包',
+  diagnosticsPrivacyNote: '诊断包仅含版本号、运行环境与脱敏错误堆栈，绝不含文件路径、公式或书签正文。',
+  updateCheckBtn: '检查更新',
+  updateChecking: '正在检查...',
+  updateUpToDate: '已是最新版本',
+  updateAvailableBadge: '发现新版 v{ver}',
+  updateAvailableDesc: 'GitHub Releases 已发布新版 v{ver}（当前 v{cur}），点击前往下载页。',
+  updateOpenReleaseBtn: '前往发布页',
+  updateOfflineDisabledHint: '纯离线模式已开启：应用零网络外联请求。',
+  updateCheckFailed: '无法连接 GitHub（不影响本地离线使用）',
 };
 
 const en: Translations = {
   appName: 'Office & WPS Name & Bookmark Assistant',
-  appSubtitle: 'Offline Lossless & Live Manager for Excel, Word & WPS',
   desktopBadge: 'Desktop · Local',
   webBadge: 'Local Only · Zero Upload',
   modeSingle: 'Single File',
@@ -571,7 +634,6 @@ const en: Translations = {
   openWithSystem: 'Open in Office / WPS',
   dropTitle: 'Drop .xlsx/.xlsm workbooks or .docx/.docm documents here',
   dropSubtitle: '100% local surgical OOXML editing — styles, layout, formulas, charts, pivots, and VBA macros preserved byte-for-byte',
-  dropHint: 'Works with Excel, Word & WPS (.xlsx / .xlsm / .docx / .docm)',
   dropOverlay: 'Release to import Office files',
   supportedFormats: 'Supports .xlsx · .xlsm · .docx · .docm',
   privacyNote: 'Runs 100% locally — your files never leave your computer',
@@ -587,7 +649,6 @@ const en: Translations = {
   exportCsv: 'Export CSV',
   exportJson: 'Export JSON',
   searchPlaceholder: 'Search names, refers-to formulas, or comments...',
-  regexMode: 'Regex',
   filterAll: 'All',
   filterError: 'Errors',
   filterExternal: 'External',
@@ -620,6 +681,7 @@ const en: Translations = {
   sourceDefinedName: 'Defined Name',
   sourceDataValidation: 'Data Validation',
   sourceConditionalFormatting: 'Conditional Format',
+  sourceTable: 'Excel Table Formula',
   sourceChart: 'Chart Formula',
   sourcePivotTable: 'PivotTable Source',
   sourceSparkline: 'Sparkline Data',
@@ -712,7 +774,6 @@ const en: Translations = {
   extLinksEmpty: 'No external workbook links registered in this file.',
   extLinkOrphan: 'Orphaned (auto-removable)',
   extLinkActive: '{n} active ref(s)',
-  extLinkTarget: 'Target',
   extLinkCleanupNote: 'When enabled, orphaned externalLink XML parts and relationships are purged on export and remaining [n] indices are remapped.',
   editNameTitle: 'Edit Defined Name',
   addNameTitle: 'New Defined Name',
@@ -777,14 +838,14 @@ const en: Translations = {
   batchExportMd: 'Export Markdown Report',
   batchExportCsv: 'Export CSV Report',
   batchInspectSingle: 'Inspect',
-  batchColFile: 'Workbook',
+  batchColFile: 'File',
   batchColHealth: 'Health',
-  batchColNames: 'Names',
+  batchColNames: 'Items',
   batchColIssues: 'Issues',
   batchColToClean: 'To Clean',
   batchColStatus: 'Status',
-  batchEmptyTitle: 'Drop multiple workbooks or scan a folder',
-  batchEmptySubtitle: 'Audit health scores, broken links, and ghost external references across folders and export clean copies with a full report.',
+  batchEmptyTitle: 'Drop multiple spreadsheets / documents or scan a folder',
+  batchEmptySubtitle: 'Audit health scores, broken links, and junk bookmarks across folders and export clean copies with a full report.',
   batchDoneToast: 'Batch complete: {cleaned} cleaned, {skipped} skipped, {errors} failed',
   statusPending: 'Pending',
   statusCleaned: 'Cleaned',
@@ -795,7 +856,6 @@ const en: Translations = {
   errInvalidZip: 'Invalid spreadsheet archive.',
   errMissingWorkbook: 'Missing xl/workbook.xml — not a valid OOXML spreadsheet.',
   noMatchingNames: 'No defined names match the current filter.',
-  smartCleanPreview: 'Found {n} safely removable name(s) (broken errors + external links, protecting built-in & referenced names). Remove them from the working list?',
   smartCleanEmpty: 'Looking good! No broken or unreferenced external names found for smart cleanup.',
   loadDemoFile: 'Load Built-in Demo Workbook',
   modeLive: 'Live Link',
@@ -821,8 +881,6 @@ const en: Translations = {
   liveEditRenamedSuccess: 'Renamed to {name} live ({count} formula rewrites)',
   liveDeleteSuccess: 'Deleted {n} name(s) live',
   liveAddSuccess: 'Created {name} live',
-  liveSmartCleanConfirm: 'Found {n} broken error or external link name(s) (built-in names protected). Delete them from the live workbook memory now?',
-  liveSmartCleanEmpty: 'No broken error or external link names found in the active workbook.',
   liveNoDiskFileHint: 'Save this workbook to disk first before running Deep Offline Audit.',
   undo: 'Undo',
   redo: 'Redo',
@@ -835,6 +893,43 @@ const en: Translations = {
   liveGotoCellTip: 'Click to select this cell in Excel / WPS',
   liveGotoCellSuccess: 'Jumped to {sheet}!{addr}',
   liveSkippedArrayNotice: ' ({n} legacy CSE array formula(s) skipped safely)',
+  copyText: 'Copy',
+  copiedToast: 'Copied to clipboard',
+  invalidRegexHint: 'Invalid regular expression syntax',
+  saveCreateBackupLabel: 'Keep a .bak backup when overwriting the original file (Recommended)',
+  savePivotWarningsTitle: 'PivotTable source warnings (review in Excel / WPS)',
+  unsavedCloseConfirm: 'You have unsaved offline changes. Close the window anyway?',
+  exportSavedToast: 'Exported to {file}',
+  recentFilesTitle: 'Recent Files',
+  clearRecent: 'Clear',
+  liveRefsStaleBanner: 'Workbook changed — cached live references may be stale',
+  liveRefsUnscannedDeleteTitle: 'Live references have not been scanned yet',
+  liveRefsUnscannedDeleteBody: 'Deleting without scanning formulas & validations may break active references (#NAME?). Run a live scan first so referenced names can be safely inlined.',
+  liveScanAndContinue: 'Scan First & Continue (Recommended)',
+  liveSkipScanForceDelete: 'Skip Scan & Force Delete',
+  liveAutoScanningNotice: 'Scanning workbook references for safety...',
+  docxSearchPlaceholder: 'Search bookmarks, text preview, or document part...',
+  docxInspectorEmpty: 'Select any bookmark on the left to inspect its text and cross-references / hyperlinks.',
+  docxReferencesTitle: 'Cross-References & Hyperlinks (REF / PAGEREF / NOTEREF / HYPERLINK)',
+  docxNoReferences: 'No cross-references or internal hyperlinks found across body, headers, footers, footnotes, endnotes, or comments.',
+  docxOpenInAppWarning: 'This document appears to be open in Word / WPS: showing the last saved disk snapshot. Export writes a clean copy. Switch to Live Link to edit and scroll the open window directly.',
+  docxSmartCleanMatchesCount: '{n} bookmark(s) matched for removal',
+  docxNoMatchingBookmarks: 'No bookmarks match the current filter.',
+  offlineOnlyMode: 'Pure Offline Mode (disable update checks)',
+  crashTitle: 'Something went wrong in the UI',
+  crashDesc: 'An unexpected rendering error occurred. Your Office files on disk are untouched. Reload the app or copy a redacted diagnostics bundle for troubleshooting.',
+  crashReloadBtn: 'Reload App',
+  copyDiagnosticsBtn: 'Copy Redacted Diagnostics',
+  diagnosticsCopiedToast: 'Redacted diagnostics copied',
+  diagnosticsPrivacyNote: 'Includes version, runtime, and redacted error stacks only — zero file paths, formulas, or bookmark contents.',
+  updateCheckBtn: 'Check Updates',
+  updateChecking: 'Checking...',
+  updateUpToDate: 'Up to date',
+  updateAvailableBadge: 'v{ver} available',
+  updateAvailableDesc: 'New release v{ver} is available on GitHub Releases (current: v{cur}).',
+  updateOpenReleaseBtn: 'Open Releases',
+  updateOfflineDisabledHint: 'Pure Offline Mode is enabled: zero outbound network requests.',
+  updateCheckFailed: 'Could not reach GitHub (offline features unaffected)',
 };
 
 export const dictionaries: Record<Locale, Translations> = { zh, en };

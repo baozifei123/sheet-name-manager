@@ -11,6 +11,7 @@ export type ReferenceSourceType =
   | 'definedName'
   | 'dataValidation'
   | 'conditionalFormatting'
+  | 'table'
   | 'chart'
   | 'pivotTable'
   | 'sparkline'

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   CheckCircle2,
@@ -36,9 +36,18 @@ import {
 } from '../platform/bridge';
 import { BookmarkEditModal } from './BookmarkEditModal';
 import { ConfirmDialog } from './ConfirmDialog';
+import { DocSmartCleanModal } from './DocSmartCleanModal';
+import { CopyButton } from './shared/CopyButton';
+import {
+  SortableTh,
+  nextSortState,
+  useTableVirtualizer,
+  type SortState,
+} from './shared/VirtualTableSupport';
 
 interface LiveWordWorkspaceProps {
   t: Translations;
+  isActiveView?: boolean;
   onOpenOfflinePath: (filePath: string) => void;
   onToast: (message: string, tone?: 'success' | 'info' | 'error') => void;
 }
@@ -47,6 +56,7 @@ type LiveWordFilterKey = 'all' | 'junk' | 'protected' | 'hidden' | 'empty' | 'un
 
 export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
   t,
+  isActiveView = true,
   onOpenOfflinePath,
   onToast,
 }) => {
@@ -68,7 +78,8 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
     selectionPreview?: string;
   } | null>(null);
   const [pendingDeleteNames, setPendingDeleteNames] = useState<string[] | null>(null);
-  const [smartCleanNames, setSmartCleanNames] = useState<string[] | null>(null);
+  const [showSmartClean, setShowSmartClean] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const makeKey = (d: LiveWordDocInfo) => `${d.hostProgId}::${d.name}`;
 
@@ -158,6 +169,19 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
     return counts;
   }, [enriched]);
 
+  const [sort, setSort] = useState<SortState<'name' | 'page' | 'refs' | 'status'> | null>(null);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+
+  const regexInvalid = useMemo(() => {
+    if (!regexMode || !search.trim()) return false;
+    try {
+      new RegExp(search.trim(), 'i');
+      return false;
+    } catch {
+      return true;
+    }
+  }, [regexMode, search]);
+
   const filtered = useMemo(() => {
     let list = enriched;
     if (filter !== 'all') {
@@ -181,8 +205,29 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
         );
       }
     }
+    if (sort) {
+      const dir = sort.dir === 'asc' ? 1 : -1;
+      list = [...list].sort((a, b) => {
+        switch (sort.key) {
+          case 'name':
+            return a.bm.name.localeCompare(b.bm.name) * dir;
+          case 'page':
+            return ((a.bm.pageNumber ?? 0) - (b.bm.pageNumber ?? 0)) * dir;
+          case 'refs':
+            return (a.refs.length - b.refs.length) * dir;
+          case 'status':
+            return (a.categories.length - b.categories.length) * dir;
+        }
+      });
+    }
     return list;
-  }, [enriched, filter, search, regexMode]);
+  }, [enriched, filter, search, regexMode, sort]);
+
+  const { virtualizer, virtualItems, paddingTop, paddingBottom } = useTableVirtualizer(
+    filtered.length,
+    tableScrollRef,
+    42,
+  );
 
   const activeRow = useMemo(
     () => enriched.find((r) => r.bm.name === activeName) ?? null,
@@ -199,15 +244,18 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
     }
   };
 
-  const handleGotoBookmark = async (name: string) => {
-    if (!snapshot) return;
-    try {
-      await wordGotoBookmark(snapshot.document.hostProgId, snapshot.document.name, name);
-      onToast(fmt(t.liveWordGotoSuccess, { name }), 'success');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : String(err), 'error');
-    }
-  };
+  const handleGotoBookmark = useCallback(
+    async (name: string) => {
+      if (!snapshot) return;
+      try {
+        await wordGotoBookmark(snapshot.document.hostProgId, snapshot.document.name, name);
+        onToast(fmt(t.liveWordGotoSuccess, { name }), 'success');
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : String(err), 'error');
+      }
+    },
+    [snapshot, onToast, t.liveWordGotoSuccess],
+  );
 
   const handleGotoRef = async (ref: LiveWordRefItem) => {
     if (!snapshot) return;
@@ -224,39 +272,96 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
     }
   };
 
-  const requestDelete = (names: string[]) => {
-    if (names.length === 0) return;
-    const rows = enriched.filter((r) => names.includes(r.bm.name));
-    if (rows.some((r) => r.bm.isProtected || r.refs.length > 0)) {
-      setPendingDeleteNames(names);
-      return;
-    }
-    void executeDelete(names);
-  };
+  const executeDelete = useCallback(
+    async (names: string[]) => {
+      if (!snapshot) return;
+      try {
+        const n = await wordDeleteBookmarks(
+          snapshot.document.hostProgId,
+          snapshot.document.name,
+          names,
+        );
+        setPendingDeleteNames(null);
+        setShowSmartClean(false);
+        onToast(fmt(t.liveWordDeleteSuccess, { n }), 'success');
+        await loadSnapshotFor(snapshot.document);
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : String(err), 'error');
+      }
+    },
+    [snapshot, onToast, t.liveWordDeleteSuccess, loadSnapshotFor],
+  );
 
-  const executeDelete = async (names: string[]) => {
-    if (!snapshot) return;
-    try {
-      const n = await wordDeleteBookmarks(snapshot.document.hostProgId, snapshot.document.name, names);
-      setPendingDeleteNames(null);
-      setSmartCleanNames(null);
-      onToast(fmt(t.liveWordDeleteSuccess, { n }), 'success');
-      await loadSnapshotFor(snapshot.document);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : String(err), 'error');
-    }
-  };
+  const requestDelete = useCallback(
+    (names: string[]) => {
+      if (names.length === 0) return;
+      const rows = enriched.filter((r) => names.includes(r.bm.name));
+      if (rows.some((r) => r.bm.isProtected || r.refs.length > 0)) {
+        setPendingDeleteNames(names);
+        return;
+      }
+      void executeDelete(names);
+    },
+    [enriched, executeDelete],
+  );
 
-  const handleSmartClean = () => {
-    const candidates = enriched
-      .filter((r) => !r.bm.isProtected && r.refs.length === 0 && r.bm.isJunk)
-      .map((r) => r.bm.name);
-    if (candidates.length === 0) {
-      onToast(t.smartCleanEmpty, 'info');
-      return;
-    }
-    setSmartCleanNames(candidates);
-  };
+  useEffect(() => {
+    if (!isActiveView || !snapshot) return;
+    const anyModalOpen = Boolean(modalState || pendingDeleteNames || showSmartClean);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+      if (e.key === 'F5' && !anyModalOpen) {
+        e.preventDefault();
+        void refreshAll(selectedKey);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (anyModalOpen) return;
+      if (e.key === 'Delete') {
+        const targets =
+          selectedNames.size > 0 ? Array.from(selectedNames) : activeName ? [activeName] : [];
+        if (targets.length > 0) {
+          e.preventDefault();
+          requestDelete(targets);
+        }
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (filtered.length === 0) return;
+        e.preventDefault();
+        const curIdx = filtered.findIndex((r) => r.bm.name === activeName);
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? Math.min(filtered.length - 1, curIdx < 0 ? 0 : curIdx + 1)
+            : Math.max(0, curIdx < 0 ? 0 : curIdx - 1);
+        setActiveName(filtered[nextIdx].bm.name);
+        virtualizer.scrollToIndex(nextIdx, { align: 'auto' });
+      } else if (e.key === 'Enter' && activeName) {
+        e.preventDefault();
+        void handleGotoBookmark(activeName);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    isActiveView,
+    snapshot,
+    modalState,
+    pendingDeleteNames,
+    showSmartClean,
+    refreshAll,
+    selectedKey,
+    selectedNames,
+    activeName,
+    requestDelete,
+    filtered,
+    virtualizer,
+    handleGotoBookmark,
+  ]);
 
   const handleSave = async () => {
     if (!snapshot) return;
@@ -433,7 +538,7 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            onClick={handleSmartClean}
+            onClick={() => setShowSmartClean(true)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
           >
             <Sparkles className="h-3.5 w-3.5" />
@@ -496,15 +601,22 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
           <div className="relative">
             <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
+              ref={searchInputRef}
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={t.searchPlaceholder}
-              className="w-52 rounded-lg border border-slate-200 bg-white pl-8 pr-12 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
+              placeholder={t.docxSearchPlaceholder}
+              title={regexInvalid ? t.invalidRegexHint : undefined}
+              className={`w-52 rounded-lg border bg-white pl-8 pr-12 py-1.5 text-xs focus:outline-none focus:ring-2 ${
+                regexInvalid
+                  ? 'border-rose-400 text-rose-700 focus:border-rose-500 focus:ring-rose-500/20'
+                  : 'border-slate-200 focus:border-blue-500 focus:ring-blue-500/20'
+              }`}
             />
             <button
               type="button"
               onClick={() => setRegexMode((v) => !v)}
+              title="Regex"
               className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-[10px] font-mono font-semibold border ${
                 regexMode
                   ? 'bg-blue-600 text-white border-blue-600'
@@ -552,7 +664,7 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
 
       {/* Split Pane */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        <div className="flex-1 min-w-0 overflow-auto bg-white">
+        <div ref={tableScrollRef} className="flex-1 min-w-0 overflow-auto bg-white">
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
               <tr>
@@ -577,11 +689,37 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
                     className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
                   />
                 </th>
-                <th className="px-3 py-2.5">{t.docxColBookmark}</th>
-                <th className="px-3 py-2.5 w-16 text-center">{t.docxColPage}</th>
+                <SortableTh
+                  label={t.docxColBookmark}
+                  sortKey="name"
+                  sort={sort}
+                  onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                  className="px-3 py-2.5"
+                />
+                <SortableTh
+                  label={t.docxColPage}
+                  sortKey="page"
+                  sort={sort}
+                  onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                  align="center"
+                  className="px-3 py-2.5 w-16 text-center"
+                />
                 <th className="px-3 py-2.5">{t.docxColPreview}</th>
-                <th className="px-3 py-2.5 w-16 text-right">{t.colRefs}</th>
-                <th className="px-3 py-2.5 w-36">{t.colStatus}</th>
+                <SortableTh
+                  label={t.colRefs}
+                  sortKey="refs"
+                  sort={sort}
+                  onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                  align="right"
+                  className="px-3 py-2.5 w-16 text-right"
+                />
+                <SortableTh
+                  label={t.colStatus}
+                  sortKey="status"
+                  sort={sort}
+                  onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                  className="px-3 py-2.5 w-36"
+                />
                 <th className="px-3 py-2.5 w-36 text-right">{t.colActions}</th>
               </tr>
             </thead>
@@ -589,14 +727,21 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
               {filtered.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-16 text-center text-slate-400">
-                    {t.noMatchingNames}
+                    {t.docxNoMatchingBookmarks}
                   </td>
                 </tr>
               ) : (
-                filtered.map((row) => {
-                  const isActive = row.bm.name === activeName;
-                  const isChecked = selectedNames.has(row.bm.name);
-                  return (
+                <>
+                  {paddingTop > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={7} style={{ height: paddingTop, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                  {virtualItems.map((vItem) => {
+                    const row = filtered[vItem.index];
+                    const isActive = row.bm.name === activeName;
+                    const isChecked = selectedNames.has(row.bm.name);
+                    return (
                     <tr
                       key={row.bm.name}
                       onClick={() => {
@@ -688,7 +833,13 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
                       </td>
                     </tr>
                   );
-                })
+                })}
+                  {paddingBottom > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={7} style={{ height: paddingBottom, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                </>
               )}
             </tbody>
           </table>
@@ -756,14 +907,14 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
               )
             ) : !activeRow ? (
               <div className="h-full flex items-center justify-center text-center text-xs text-slate-400 px-6">
-                {t.inspectorEmpty}
+                {t.docxInspectorEmpty}
               </div>
             ) : (
               <>
                 <div className="rounded-xl bg-white border border-slate-200 p-3.5 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-mono text-sm font-semibold text-slate-900 break-all">
+                      <div className="font-mono text-sm font-semibold text-slate-900 break-all select-text">
                         {activeRow.bm.name}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
@@ -780,21 +931,35 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
                     </button>
                   </div>
                   <div className="flex flex-wrap gap-1">{activeRow.categories.map(renderBadge)}</div>
-                  <pre className="rounded-lg bg-slate-900 text-sky-200 p-2.5 text-[11px] whitespace-pre-wrap break-all max-h-40 overflow-auto">
-                    {activeRow.bm.fullText || t.docxEmptyAnchor}
-                  </pre>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[11px] font-medium text-slate-500">
+                        {t.docxColPreview}
+                      </span>
+                      {activeRow.bm.fullText && (
+                        <CopyButton
+                          text={activeRow.bm.fullText}
+                          title={t.copyText}
+                          onCopied={() => onToast(t.copiedToast, 'info')}
+                        />
+                      )}
+                    </div>
+                    <pre className="rounded-lg bg-slate-900 text-sky-200 p-2.5 text-[11px] whitespace-pre-wrap break-all max-h-40 overflow-auto select-text">
+                      {activeRow.bm.fullText || t.docxEmptyAnchor}
+                    </pre>
+                  </div>
                 </div>
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-semibold text-slate-800">{t.referencesTitle}</h4>
+                    <h4 className="text-xs font-semibold text-slate-800">{t.docxReferencesTitle}</h4>
                     <span className="text-[11px] text-slate-500 tabular-nums">
                       {activeRow.refs.length}
                     </span>
                   </div>
                   {activeRow.refs.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-slate-200 bg-white p-4 text-center text-[11px] text-slate-400">
-                      {t.noReferences}
+                      {t.docxNoReferences}
                     </div>
                   ) : (
                     activeRow.refs.map((ref, idx) => {
@@ -898,18 +1063,24 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
         </ConfirmDialog>
       )}
 
-      {/* Smart Clean confirmation */}
-      {smartCleanNames && (
-        <ConfirmDialog
+      {/* Smart Clean Modal (full customizable Word rules) */}
+      {showSmartClean && (
+        <DocSmartCleanModal
           t={t}
-          title={t.smartClean}
-          tone="primary"
-          confirmLabel={t.confirm}
-          onCancel={() => setSmartCleanNames(null)}
-          onConfirm={() => void executeDelete(smartCleanNames)}
-        >
-          <p>{fmt(t.smartCleanMatchesCount, { n: smartCleanNames.length })}</p>
-        </ConfirmDialog>
+          items={enriched.map((r) => ({
+            id: r.bm.name,
+            name: r.bm.name,
+            locationLabel: r.bm.pageNumber ? `P.${r.bm.pageNumber}` : '-',
+            previewText: r.bm.textPreview,
+            isProtected: r.bm.isProtected,
+            isJunk: r.bm.isJunk,
+            isHidden: r.bm.isHidden,
+            isEmpty: r.bm.isEmpty,
+            referenceCount: r.refs.length,
+          }))}
+          onClose={() => setShowSmartClean(false)}
+          onApply={(names) => void executeDelete(names)}
+        />
       )}
     </div>
   );

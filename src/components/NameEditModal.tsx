@@ -7,6 +7,7 @@ import {
   type SheetInfo,
 } from '../core';
 import type { Translations } from '../i18n';
+import { ModalShell } from './shared/ModalShell';
 
 interface NameEditModalProps {
   t: Translations;
@@ -92,9 +93,12 @@ export const NameEditModal: React.FC<NameEditModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[1px] p-4">
-      <div className="w-full max-w-lg rounded-xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
+    <ModalShell
+      onClose={onClose}
+      ariaLabel={mode === 'add' ? t.addNameTitle : t.editNameTitle}
+      maxWidthClass="max-w-lg"
+    >
+      <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
           <h3 className="text-sm font-semibold text-slate-900">
             {mode === 'add' ? t.addNameTitle : t.editNameTitle}
           </h3>
@@ -206,7 +210,6 @@ export const NameEditModal: React.FC<NameEditModalProps> = ({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+      </ModalShell>
   );
 };

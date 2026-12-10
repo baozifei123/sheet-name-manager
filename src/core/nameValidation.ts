@@ -3,6 +3,14 @@
  */
 
 const BUILTIN_PREFIXES = ['_xlnm.', '_xlfn.', '_xlpm.', '_xlws.'];
+const BUILTIN_EXACT_NAMES = new Set([
+  'print_area',
+  'print_titles',
+  '_filterdatabase',
+  'criteria',
+  'extract',
+  'database',
+]);
 
 const RESERVED_SINGLE_NAMES = new Set(['c', 'r', 'true', 'false']);
 
@@ -36,7 +44,7 @@ export function isCellReferenceLike(name: string): boolean {
 
 export function isBuiltInName(name: string): boolean {
   const lower = name.toLowerCase();
-  return BUILTIN_PREFIXES.some((p) => lower.startsWith(p));
+  return BUILTIN_PREFIXES.some((p) => lower.startsWith(p)) || BUILTIN_EXACT_NAMES.has(lower);
 }
 
 export interface NameValidationResult {

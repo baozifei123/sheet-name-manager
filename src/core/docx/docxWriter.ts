@@ -1,4 +1,4 @@
-import { zipSync } from 'fflate';
+import { zipOoxmlArchive } from '../ooxmlZip';
 import { decodeUtf8 } from '../ooxmlParser';
 import {
   applyTextReplacements,
@@ -7,11 +7,30 @@ import {
   parseAttributes,
   type TextReplacement,
 } from '../xml';
-import { findBookmarkSpansInXml, getStoryPartPaths, unpackDocxArchive } from './docxParser';
+import {
+  findBookmarkSpansInXml,
+  getStoryPartPaths,
+  isSafeEditableBookmarkSpan,
+  unpackDocxArchive,
+} from './docxParser';
 import { rewriteFieldInstruction, scanComplexFieldsInXml } from './fieldParser';
 import type { DocxWritePlan, DocxWriteResult } from './types';
 
 const utf8Encoder = new TextEncoder();
+
+/**
+ * Find the start offset of the nearest enclosing <w:p> opening tag (not <w:pPr>/<w:proofErr>/<w:pict>).
+ */
+function findNearestParagraphStart(partXml: string, beforeOffset: number): number {
+  const prefix = partXml.slice(0, beforeOffset);
+  const pOpenRegex = /<w:p(?=[\s>])/g;
+  let lastIdx = -1;
+  let m: RegExpExecArray | null;
+  while ((m = pOpenRegex.exec(prefix)) !== null) {
+    lastIdx = m.index;
+  }
+  return lastIdx;
+}
 
 /**
  * Extract the first <w:rPr>...</w:rPr> inside a bookmark slice (or look back in the enclosing
@@ -22,7 +41,7 @@ function findInheritedRunProps(partXml: string, startTagStart: number, innerSlic
   if (innerMatch) return innerMatch[0];
 
   // Fallback: look back within the same <w:p> paragraph for the nearest preceding <w:rPr>
-  const pStart = partXml.lastIndexOf('<w:p', startTagStart);
+  const pStart = findNearestParagraphStart(partXml, startTagStart);
   if (pStart !== -1) {
     const beforeSlice = partXml.slice(pStart, startTagStart);
     const allRPr = beforeSlice.match(/<w:rPr\b[^>]*>[\s\S]*?<\/w:rPr>/g);
@@ -72,7 +91,7 @@ function rewriteBookmarkReferencesInPart(
 
       const updatedTag = m[0].replace(
         /(\b(?:w:)?anchor\s*=\s*)(?:"[^"]*"|'[^']*')/,
-        `$1"${encodeXmlAttr(next)}"`,
+        (_, prefix: string) => `${prefix}"${encodeXmlAttr(next)}"`,
       );
       if (updatedTag !== m[0]) {
         replacements.push({
@@ -97,7 +116,7 @@ function rewriteBookmarkReferencesInPart(
       if (!res.changed) continue;
       const updatedTag = m[0].replace(
         /(\b(?:w:)?instr\s*=\s*)(?:"[^"]*"|'[^']*')/,
-        `$1"${encodeXmlAttr(res.instruction)}"`,
+        (_, prefix: string) => `${prefix}"${encodeXmlAttr(res.instruction)}"`,
       );
       if (updatedTag !== m[0]) {
         replacements.push({
@@ -147,11 +166,9 @@ function rewriteBookmarkReferencesInPart(
  * automatically refreshes REF / PAGEREF display values upon opening.
  */
 function ensureUpdateFieldsInSettings(settingsXml: string): string {
-  if (/<w:updateFields\b[^>]*\/?>/.test(settingsXml)) {
-    return settingsXml.replace(
-      /<w:updateFields\b[^>]*\/?>/,
-      '<w:updateFields w:val="true"/>',
-    );
+  const existingRegex = /<w:updateFields\b(?:[^>"']|"[^"]*"|'[^']*')*?(?:\/>|>[\s\S]*?<\/w:updateFields>)/;
+  if (existingRegex.test(settingsXml)) {
+    return settingsXml.replace(existingRegex, () => '<w:updateFields w:val="true"/>');
   }
   const closeIdx = settingsXml.lastIndexOf('</w:settings>');
   if (closeIdx !== -1) {
@@ -225,7 +242,7 @@ export function writeDocxChanges(originalBytes: Uint8Array, plan: DocxWritePlan)
         const origStartTag = xml.slice(span.startTagStart, span.startTagEnd);
         const updatedStartTag = origStartTag.replace(
           /(\b(?:w:)?name\s*=\s*)(?:"[^"]*"|'[^']*')/,
-          `$1"${encodeXmlAttr(draft.name)}"`,
+          (_, prefix: string) => `${prefix}"${encodeXmlAttr(draft.name)}"`,
         );
         if (updatedStartTag !== origStartTag) {
           replacements.push({
@@ -236,12 +253,12 @@ export function writeDocxChanges(originalBytes: Uint8Array, plan: DocxWritePlan)
         }
       }
 
-      // Bookmark Value Fill (single-paragraph / empty safe bookmarks only)
+      // Bookmark Value Fill (single-paragraph / empty safe bookmarks only — re-verified against XML)
       if (
         draft.isTextEditable &&
         draft.text !== draft.originalText &&
         span.endTagStart !== null &&
-        span.endTagStart >= span.startTagEnd
+        isSafeEditableBookmarkSpan(xml, span.startTagStart, span.startTagEnd, span.endTagStart)
       ) {
         const innerSlice = xml.slice(span.startTagEnd, span.endTagStart);
         const inheritedRPr = findInheritedRunProps(xml, span.startTagStart, innerSlice);
@@ -288,7 +305,7 @@ export function writeDocxChanges(originalBytes: Uint8Array, plan: DocxWritePlan)
     }
   }
 
-  const outBytes = zipSync(files, { level: 6 });
+  const outBytes = zipOoxmlArchive(files);
 
   return {
     bytes: outBytes,

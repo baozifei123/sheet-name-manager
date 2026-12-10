@@ -9,6 +9,8 @@ import {
   type SheetInfo,
 } from '../core';
 import { fmt, type Translations } from '../i18n';
+import { ModalShell } from './shared/ModalShell';
+import { VirtualPreviewList } from './shared/VirtualTableSupport';
 
 interface ImportModalProps {
   t: Translations;
@@ -71,9 +73,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[1px] p-4">
-      <div className="w-full max-w-2xl rounded-xl bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh]">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
+    <ModalShell onClose={onClose} ariaLabel={t.importTitle} maxWidthClass="max-w-2xl">
+      <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
           <h3 className="text-sm font-semibold text-slate-900">{t.importTitle}</h3>
           <button
             type="button"
@@ -130,12 +131,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               <div className="text-xs font-medium text-slate-700 mb-2">
                 {fmt(t.importPreviewCount, { n: rows.length, valid: validCount })}
               </div>
-              <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-64 overflow-y-auto">
-                {validated.map((item, idx) => (
-                  <div
-                    key={`${item.row.name}_${idx}`}
-                    className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
-                  >
+              <VirtualPreviewList
+                items={validated}
+                estimateSize={48}
+                maxHeightClass="max-h-64"
+                className="border border-slate-200 rounded-lg"
+                getKey={(item, idx) => `${item.row.name}_${idx}`}
+                renderItem={(item) => (
+                  <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs border-b border-slate-100">
                     <div className="min-w-0 flex-1">
                       <div className="font-mono font-medium text-slate-900 truncate">
                         {item.row.name}
@@ -151,8 +154,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                       <AlertCircle className="h-4 w-4 text-rose-500 shrink-0" />
                     )}
                   </div>
-                ))}
-              </div>
+                )}
+              />
             </div>
           )}
         </div>
@@ -179,7 +182,6 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             {t.importApply} ({validCount})
           </button>
         </div>
-      </div>
-    </div>
+      </ModalShell>
   );
 };

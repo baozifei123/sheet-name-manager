@@ -1,0 +1,106 @@
+{
+  "sheetPrefixCases": [
+    { "sheet": "Sheet1", "expected": "Sheet1" },
+    { "sheet": "Summary Sheet", "expected": "'Summary Sheet'" },
+    { "sheet": "O'Brien", "expected": "'O''Brien'" },
+    { "sheet": "FY2026", "expected": "'FY2026'" },
+    { "sheet": "Q1", "expected": "'Q1'" },
+    { "sheet": "R1C1", "expected": "'R1C1'" },
+    { "sheet": "利润表", "expected": "利润表" },
+    { "sheet": "2026Q1", "expected": "'2026Q1'" }
+  ],
+  "inlineExpressionCases": [
+    { "refersTo": "'利润表'!$B$2:$B$10", "expected": "'利润表'!$B$2:$B$10" },
+    { "refersTo": "=A1+B1", "expected": "(A1+B1)" },
+    { "refersTo": "SUM(A1:B10)", "expected": "SUM(A1:B10)" },
+    { "refersTo": "-100", "expected": "-100" },
+    { "refersTo": "A1:C5 B2:D6", "expected": "(A1:C5 B2:D6)" },
+    { "refersTo": "SUM(A1:C5 B2:D6)", "expected": "SUM(A1:C5 B2:D6)" }
+  ],
+  "rewriteCases": [
+    {
+      "label": "external bracketed qualifier is never falsely rewritten",
+      "formula": "[1]Sheet1!TaxRate + TaxRate",
+      "oldName": "TaxRate",
+      "newName": "VatRate",
+      "oldScopeSheet": null,
+      "newScopeSheet": null,
+      "currentSheet": "Sheet1",
+      "shadowingSheets": [],
+      "expectedFormula": "[1]Sheet1!TaxRate + VatRate",
+      "expectedCount": 1
+    },
+    {
+      "label": "workbook rename respects local shadowing on current sheet",
+      "formula": "TaxRate * 100",
+      "oldName": "TaxRate",
+      "newName": "GlobalTax",
+      "oldScopeSheet": null,
+      "newScopeSheet": null,
+      "currentSheet": "Summary Sheet",
+      "shadowingSheets": ["Summary Sheet"],
+      "expectedFormula": "TaxRate * 100",
+      "expectedCount": 0
+    },
+    {
+      "label": "workbook rename skips sheet-qualified ref to shadowing sheet",
+      "formula": "'Summary Sheet'!TaxRate + TaxRate",
+      "oldName": "TaxRate",
+      "newName": "GlobalTax",
+      "oldScopeSheet": null,
+      "newScopeSheet": null,
+      "currentSheet": "利润表",
+      "shadowingSheets": ["Summary Sheet"],
+      "expectedFormula": "'Summary Sheet'!TaxRate + GlobalTax",
+      "expectedCount": 1
+    },
+    {
+      "label": "3D sheet range first sheet is not falsely matched as defined name",
+      "formula": "SUM(Sheet1:Sheet3!A1) + Sheet1",
+      "oldName": "Sheet1",
+      "newName": "S1Metric",
+      "oldScopeSheet": null,
+      "newScopeSheet": null,
+      "currentSheet": "Summary Sheet",
+      "shadowingSheets": [],
+      "expectedFormula": "SUM(Sheet1:Sheet3!A1) + S1Metric",
+      "expectedCount": 1
+    },
+    {
+      "label": "structured table reference with escaped bracket is skipped safely",
+      "formula": "Table1[Price '[USD']] + Revenue",
+      "oldName": "Revenue",
+      "newName": "NetRevenue",
+      "oldScopeSheet": null,
+      "newScopeSheet": null,
+      "currentSheet": "Sheet1",
+      "shadowingSheets": [],
+      "expectedFormula": "Table1[Price '[USD']] + NetRevenue",
+      "expectedCount": 1
+    },
+    {
+      "label": "narrowing workbook name to cell-like sheet name quotes prefix",
+      "formula": "TaxRate * 2",
+      "oldName": "TaxRate",
+      "newName": "TaxRate",
+      "oldScopeSheet": null,
+      "newScopeSheet": "FY2026",
+      "currentSheet": "Sheet1",
+      "shadowingSheets": [],
+      "expectedFormula": "'FY2026'!TaxRate * 2",
+      "expectedCount": 1
+    },
+    {
+      "label": "widening sheet-scoped name strips old qualifier",
+      "formula": "'Summary Sheet'!TaxRate + 1",
+      "oldName": "TaxRate",
+      "newName": "GlobalTax",
+      "oldScopeSheet": "Summary Sheet",
+      "newScopeSheet": null,
+      "currentSheet": "利润表",
+      "shadowingSheets": [],
+      "expectedFormula": "GlobalTax + 1",
+      "expectedCount": 1
+    }
+  ]
+}

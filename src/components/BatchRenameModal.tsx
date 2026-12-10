@@ -6,6 +6,8 @@ import {
   type DefinedNameDraft,
 } from '../core';
 import { fmt, type Translations } from '../i18n';
+import { ModalShell } from './shared/ModalShell';
+import { VirtualPreviewList } from './shared/VirtualTableSupport';
 
 interface BatchRenameModalProps {
   t: Translations;
@@ -86,9 +88,12 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[1px] p-4">
-      <div className="w-full max-w-2xl rounded-xl bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh]">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
+    <ModalShell
+      onClose={onClose}
+      ariaLabel={fmt(t.batchRenameTitle, { n: selectedDrafts.length })}
+      maxWidthClass="max-w-2xl"
+    >
+      <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
           <h3 className="text-sm font-semibold text-slate-900">
             {fmt(t.batchRenameTitle, { n: selectedDrafts.length })}
           </h3>
@@ -166,12 +171,14 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
 
           <div>
             <div className="text-xs font-medium text-slate-700 mb-2">{t.batchRenamePreview}</div>
-            <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-60 overflow-y-auto">
-              {previewRows.map((row) => (
-                <div
-                  key={row.id}
-                  className="flex items-center justify-between gap-2 px-3 py-2 text-xs font-mono"
-                >
+            <VirtualPreviewList
+              items={previewRows}
+              estimateSize={36}
+              maxHeightClass="max-h-60"
+              className="border border-slate-200 rounded-lg"
+              getKey={(row) => row.id}
+              renderItem={(row) => (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs font-mono border-b border-slate-100">
                   <span className="text-slate-600 truncate">{row.oldName}</span>
                   <ArrowRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                   <span
@@ -192,8 +199,8 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
                     </span>
                   )}
                 </div>
-              ))}
-            </div>
+              )}
+            />
           </div>
         </div>
 
@@ -214,7 +221,6 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
             {t.save} ({changedCount})
           </button>
         </div>
-      </div>
-    </div>
+      </ModalShell>
   );
 };

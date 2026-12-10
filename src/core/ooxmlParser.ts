@@ -1,8 +1,10 @@
 import { unzipSync } from 'fflate';
 import {
+  buildTargetsByLowerName,
   extractErrorTokens,
   extractExternalRefs,
   findDefinedNamesInFormula,
+  tokenizeExcelFormula,
   type ResolvableNameTarget,
 } from './formulaTokenizer';
 import { isBuiltInName } from './nameValidation';
@@ -44,6 +46,46 @@ export function decodeUtf8(bytes: Uint8Array): string {
   return utf8Decoder.decode(bytes);
 }
 
+export function findArchiveKey(
+  files: Record<string, Uint8Array>,
+  expectedPath: string,
+): string | undefined {
+  if (expectedPath in files) return expectedPath;
+  const lower = expectedPath.toLowerCase();
+  return Object.keys(files).find((k) => k.toLowerCase() === lower);
+}
+
+/**
+ * Resolve table XML paths (e.g. xl/tables/table1.xml) to their owning SheetInfo
+ * by scanning each worksheet's _rels file.
+ */
+export function buildTableToSheetMap(
+  files: Record<string, Uint8Array>,
+  sheets: SheetInfo[],
+): Map<string, SheetInfo> {
+  const map = new Map<string, SheetInfo>();
+  for (const sheet of sheets) {
+    if (!sheet.path) continue;
+    const lastSlash = sheet.path.lastIndexOf('/');
+    const dir = lastSlash >= 0 ? sheet.path.slice(0, lastSlash) : '';
+    const base = lastSlash >= 0 ? sheet.path.slice(lastSlash + 1) : sheet.path;
+    const relsPath = dir ? `${dir}/_rels/${base}.rels` : `_rels/${base}.rels`;
+    const relsKey = findArchiveKey(files, relsPath);
+    if (!relsKey) continue;
+    const relsXml = decodeUtf8(files[relsKey]);
+    for (const rel of findElementsByLocalName(relsXml, 'Relationship')) {
+      const target = rel.attrs['Target'];
+      if (!target) continue;
+      const type = (rel.attrs['Type'] ?? '').toLowerCase();
+      if (type.endsWith('/table') || /\/table\d+\.xml$/i.test(target)) {
+        const resolved = resolveOoxmlPath(dir, target);
+        map.set(resolved.toLowerCase(), sheet);
+      }
+    }
+  }
+  return map;
+}
+
 /**
  * Unpack an OOXML spreadsheet archive and validate format before parsing.
  */
@@ -73,14 +115,17 @@ export function unpackOoxmlArchive(bytes: Uint8Array): Record<string, Uint8Array
     throw new OoxmlError('INVALID_ZIP', 'File is not a valid ZIP/OOXML spreadsheet archive.');
   }
 
-  if (files['xl/workbook.bin'] && !files['xl/workbook.xml']) {
+  const wbXmlKey = findArchiveKey(files, 'xl/workbook.xml');
+  const wbBinKey = findArchiveKey(files, 'xl/workbook.bin');
+
+  if (wbBinKey && !wbXmlKey) {
     throw new OoxmlError(
       'BINARY_XLSB',
       'Binary .xlsb workbook is not supported. Please save as .xlsx or .xlsm first.',
     );
   }
 
-  if (!files['xl/workbook.xml']) {
+  if (!wbXmlKey) {
     throw new OoxmlError(
       'MISSING_WORKBOOK',
       'Archive does not contain xl/workbook.xml. Please select a valid Excel/WPS spreadsheet (.xlsx/.xlsm/.xltx/.xltm).',
@@ -113,11 +158,13 @@ const STANDARD_DEFINED_NAME_ATTRS = new Set(['name', 'localSheetId', 'hidden', '
  */
 export function parseWorkbookMetadata(files: Record<string, Uint8Array>): ParsedWorkbookMeta {
   const warnings: string[] = [];
-  const workbookXml = decodeUtf8(files['xl/workbook.xml']);
+  const wbKey = findArchiveKey(files, 'xl/workbook.xml') ?? 'xl/workbook.xml';
+  const workbookXml = decodeUtf8(files[wbKey]);
 
   // Parse workbook relationships (rId -> Target)
   const relMap = new Map<string, { target: string; type: string }>();
-  const relsBytes = files['xl/_rels/workbook.xml.rels'];
+  const relsKey = findArchiveKey(files, 'xl/_rels/workbook.xml.rels');
+  const relsBytes = relsKey ? files[relsKey] : undefined;
   if (relsBytes) {
     const relsXml = decodeUtf8(relsBytes);
     for (const rel of findElementsByLocalName(relsXml, 'Relationship')) {
@@ -263,6 +310,7 @@ export function analyzeWorkbook(
     name: n.name,
     localSheetId: n.localSheetId,
   }));
+  const targetsByLowerName = buildTargetsByLowerName(targets);
 
   const refsByTargetId = new Map<string, NameReference[]>();
   const depsBySourceId = new Map<string, Set<string>>();
@@ -272,12 +320,6 @@ export function analyzeWorkbook(
   }
 
   const extLinkRefCounts = new Map<number, number>();
-  const bumpExternalIndices = (formula: string) => {
-    const ext = extractExternalRefs(formula);
-    for (const idx of ext.indices) {
-      extLinkRefCounts.set(idx, (extLinkRefCounts.get(idx) ?? 0) + 1);
-    }
-  };
 
   const recordFormulaHits = (
     formula: string,
@@ -293,8 +335,19 @@ export function analyzeWorkbook(
     skipTargetId?: string,
   ) => {
     if (!formula) return;
-    bumpExternalIndices(formula);
-    const hits = findDefinedNamesInFormula(formula, targets, sheetNameToIndex, currentSheetIndex);
+    const tokens = tokenizeExcelFormula(formula);
+    const ext = extractExternalRefs(formula, tokens);
+    for (const idx of ext.indices) {
+      extLinkRefCounts.set(idx, (extLinkRefCounts.get(idx) ?? 0) + 1);
+    }
+    const hits = findDefinedNamesInFormula(
+      formula,
+      targets,
+      sheetNameToIndex,
+      currentSheetIndex,
+      targetsByLowerName,
+      tokens,
+    );
     for (const hit of hits) {
       if (hit.targetId === skipTargetId) continue;
       if (metaInfo.sourceNameId) {
@@ -339,18 +392,29 @@ export function analyzeWorkbook(
     const sheetXml = decodeUtf8(files[sheet.path]);
 
     // 2a. Cells with <f>...</f>
-    // Fast path: skip cell scan if no '<f' exists in the sheet, and skip cells without formula tags
+    // Fast path: skip cell scan if no '<f' exists in the sheet, and pre-filter cell inner XML
+    // before running parseAttributes so 500k+ pure-value cells incur near-zero allocations.
     if (sheetXml.includes('<f') || sheetXml.includes(':f')) {
-      const cells = findElementsByLocalName(sheetXml, 'c');
-      for (const cell of cells) {
-        if (
-          cell.selfClosing ||
-          (!cell.innerXml.includes('<f') && !cell.innerXml.includes(':f'))
-        ) {
+      const cellOpenRegex =
+        /<!--[\s\S]*?-->|<((?:[A-Za-z_][\w.-]*:)?c)(?=[\s/>])((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g;
+      let cellMatch: RegExpExecArray | null;
+      while ((cellMatch = cellOpenRegex.exec(sheetXml)) !== null) {
+        const fullTagName = cellMatch[1];
+        if (!fullTagName || cellMatch[3] === '/') continue;
+        const openEnd = cellOpenRegex.lastIndex;
+        const closeTag = `</${fullTagName}>`;
+        const closeIdx = sheetXml.indexOf(closeTag, openEnd);
+        if (closeIdx === -1) continue;
+        const end = closeIdx + closeTag.length;
+        cellOpenRegex.lastIndex = end;
+
+        const innerXml = sheetXml.slice(openEnd, closeIdx);
+        if (!innerXml.includes('<f') && !innerXml.includes(':f')) {
           continue;
         }
-        const coord = cell.attrs['r'] ?? '?';
-        const fEls = findElementsByLocalName(cell.innerXml, 'f');
+        const cellAttrs = parseAttributes(cellMatch[2] ?? '');
+        const coord = cellAttrs['r'] ?? '?';
+        const fEls = findElementsByLocalName(innerXml, 'f');
         for (const fEl of fEls) {
           if (fEl.selfClosing || !fEl.innerXml) continue;
           const formula = decodeXmlEntities(fEl.innerXml);
@@ -447,6 +511,45 @@ export function analyzeWorkbook(
           location: loc,
           rewritable: true,
         });
+      }
+    }
+  }
+
+  // 2e. Excel Tables (xl/tables/table*.xml -> <calculatedColumnFormula> / <totalsRowFormula>)
+  const tableToSheet = buildTableToSheetMap(files, meta.sheets);
+  const tablePaths = Object.keys(files).filter((p) => /^xl\/tables\/table\d+\.xml$/i.test(p));
+  for (const tablePath of tablePaths) {
+    const tableXml = decodeUtf8(files[tablePath]);
+    if (
+      !tableXml.includes('calculatedColumnFormula') &&
+      !tableXml.includes('totalsRowFormula')
+    ) {
+      continue;
+    }
+    const ownerSheet = tableToSheet.get(tablePath.toLowerCase());
+    const tableEl = findElementsByLocalName(tableXml, 'table')[0];
+    const tableName =
+      tableEl?.attrs['displayName'] ??
+      tableEl?.attrs['name'] ??
+      tablePath.split('/').pop() ??
+      tablePath;
+
+    const columns = findElementsByLocalName(tableXml, 'tableColumn');
+    for (const col of columns) {
+      if (col.selfClosing) continue;
+      const colName = col.attrs['name'] ?? 'Column';
+      for (const fTag of ['calculatedColumnFormula', 'totalsRowFormula'] as const) {
+        for (const fEl of findElementsByLocalName(col.innerXml, fTag)) {
+          if (fEl.selfClosing || !fEl.innerXml) continue;
+          const formula = decodeXmlEntities(fEl.innerXml);
+          recordFormulaHits(formula, ownerSheet ? ownerSheet.index : null, {
+            sourceType: 'table',
+            filePath: tablePath,
+            sheetName: ownerSheet?.name,
+            location: `${tableName}[${colName}]`,
+            rewritable: true,
+          });
+        }
       }
     }
   }

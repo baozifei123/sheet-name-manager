@@ -1,0 +1,48 @@
+{
+  "parseCases": [
+    {
+      "instruction": " REF 客户名称 \\h ",
+      "expected": { "sourceType": "ref", "targetName": "客户名称" }
+    },
+    {
+      "instruction": "REF MyBook\\h",
+      "expected": { "sourceType": "ref", "targetName": "MyBook" }
+    },
+    {
+      "instruction": "PAGEREF \"Sec_1\" \\h",
+      "expected": { "sourceType": "pageref", "targetName": "Sec_1" }
+    },
+    {
+      "instruction": "HYPERLINK \\l\"Anchor1\"",
+      "expected": { "sourceType": "hyperlinkField", "targetName": "Anchor1" }
+    },
+    {
+      "instruction": "HYPERLINK \"https://example.com\"",
+      "expected": null
+    },
+    {
+      "instruction": "REF Amount \\# \"$#,##0.00\"",
+      "expected": { "sourceType": "ref", "targetName": "Amount" }
+    }
+  ],
+  "rewriteCases": [
+    {
+      "instruction": " REF 客户名称 \\h ",
+      "oldName": "客户名称",
+      "newName": "公司全称",
+      "expected": " REF 公司全称 \\h "
+    },
+    {
+      "instruction": "REF Amount \\# \"$#,##0.00\"",
+      "oldName": "Amount",
+      "newName": "TotalAmt",
+      "expected": "REF TotalAmt \\# \"$#,##0.00\""
+    },
+    {
+      "instruction": "HYPERLINK \\l\"OldAnchor\"\\o\"Tip\"",
+      "oldName": "OldAnchor",
+      "newName": "NewAnchor",
+      "expected": "HYPERLINK \\l\"NewAnchor\"\\o\"Tip\""
+    }
+  ]
+}

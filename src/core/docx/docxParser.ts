@@ -66,7 +66,7 @@ export function unpackDocxArchive(bytes: Uint8Array): Record<string, Uint8Array>
 
 export function getStoryPartPaths(files: Record<string, Uint8Array>): string[] {
   const paths = Object.keys(files).filter((p) =>
-    /^word\/(document|header\d+|footer\d+|footnotes|endnotes)\.xml$/i.test(p),
+    /^word\/(document|header\d+|footer\d+|footnotes|endnotes|comments)\.xml$/i.test(p),
   );
   // Ensure document.xml comes first
   return paths.sort((a, b) => {
@@ -81,6 +81,7 @@ export function formatPartLabel(partPath: string): string {
   if (name.toLowerCase() === 'document') return '正文 (document)';
   if (name.toLowerCase() === 'footnotes') return '脚注 (footnotes)';
   if (name.toLowerCase() === 'endnotes') return '尾注 (endnotes)';
+  if (name.toLowerCase() === 'comments') return '批注 (comments)';
   return name;
 }
 
@@ -102,9 +103,10 @@ export function findBookmarkSpansInXml(xml: string): BookmarkMarkerSpan[] {
   const starts: Array<{ xmlId: string; name: string; start: number; end: number }> = [];
   const endsById = new Map<string, { start: number; end: number }>();
 
-  const startRegex = /<w:bookmarkStart\b([^>]*?)\/?>/g;
+  const startRegex = /<!--[\s\S]*?-->|<w:bookmarkStart\b((?:[^>"']|"[^"]*"|'[^']*')*?)\/?>/g;
   let m: RegExpExecArray | null;
   while ((m = startRegex.exec(xml)) !== null) {
+    if (m[1] === undefined) continue;
     const attrs = parseAttributes(m[1]);
     const xmlId = attrs['w:id'] ?? attrs['id'] ?? '';
     const name = attrs['w:name'] ?? attrs['name'] ?? '';
@@ -118,8 +120,9 @@ export function findBookmarkSpansInXml(xml: string): BookmarkMarkerSpan[] {
     starts.push({ xmlId, name, start: m.index, end: endOffset });
   }
 
-  const endRegex = /<w:bookmarkEnd\b([^>]*?)\/?>/g;
+  const endRegex = /<!--[\s\S]*?-->|<w:bookmarkEnd\b((?:[^>"']|"[^"]*"|'[^']*')*?)\/?>/g;
   while ((m = endRegex.exec(xml)) !== null) {
+    if (m[1] === undefined) continue;
     const attrs = parseAttributes(m[1]);
     const xmlId = attrs['w:id'] ?? attrs['id'] ?? '';
     if (!xmlId) continue;
@@ -166,8 +169,74 @@ function extractPlainTextFromWordXml(slice: string): string {
   return parts.join('').replace(/\n+$/, '');
 }
 
-const CROSS_STRUCTURE_TAG_REGEX =
-  /<\/?w:(p|tc|tr|tbl|drawing|pict|object|fldChar|fldSimple|hyperlink|bookmarkStart|bookmarkEnd|sdt|ins|del)\b/i;
+export const CROSS_STRUCTURE_TAG_REGEX =
+  /<\/?(?:w:(?:p|pPr|tc|tr|tbl|drawing|pict|object|fldChar|fldSimple|hyperlink|bookmarkStart|bookmarkEnd|sdt|ins|del|commentRangeStart|commentRangeEnd|moveFrom|moveTo)|mc:AlternateContent|m:oMath|m:oMathPara)\b/i;
+
+/**
+ * Compute in a single O(xml.length) linear pass whether each sorted offset lies directly inside
+ * a <w:p> paragraph (and NOT outside paragraphs under <w:body>/<w:tc>, and NOT inside <w:pPr>).
+ */
+function computeEditableParagraphFlags(xml: string, sortedOffsets: number[]): boolean[] {
+  const result = new Array<boolean>(sortedOffsets.length).fill(false);
+  if (sortedOffsets.length === 0) return result;
+
+  const tagRegex = /<!--[\s\S]*?-->|<(\/?)(w:p|w:pPr)(?=[\s/>])((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g;
+  let pDepth = 0;
+  let pPrDepth = 0;
+  let cursor = 0;
+  const maxOffset = sortedOffsets[sortedOffsets.length - 1];
+
+  let m: RegExpExecArray | null;
+  while ((m = tagRegex.exec(xml)) !== null) {
+    const tagStart = m.index;
+    while (cursor < sortedOffsets.length && sortedOffsets[cursor] <= tagStart) {
+      result[cursor] = pDepth > 0 && pPrDepth === 0;
+      cursor++;
+    }
+    if (cursor >= sortedOffsets.length || tagStart > maxOffset) break;
+
+    const tag = m[2];
+    if (!tag) continue;
+    const isClose = m[1] === '/';
+    const isSelfClose = m[4] === '/';
+    if (isSelfClose) continue;
+    if (tag === 'w:p') {
+      pDepth = isClose ? Math.max(0, pDepth - 1) : pDepth + 1;
+    } else if (tag === 'w:pPr') {
+      pPrDepth = isClose ? Math.max(0, pPrDepth - 1) : pPrDepth + 1;
+    }
+  }
+
+  while (cursor < sortedOffsets.length) {
+    result[cursor] = pDepth > 0 && pPrDepth === 0;
+    cursor++;
+  }
+
+  return result;
+}
+
+/**
+ * Determine whether a byte/char offset in WordprocessingML lies directly inside a <w:p> paragraph
+ * (and NOT outside paragraphs under <w:body>/<w:tc>, and NOT inside <w:pPr>).
+ */
+export function isOffsetInEditableParagraphContext(xml: string, offset: number): boolean {
+  return computeEditableParagraphFlags(xml, [offset])[0];
+}
+
+/**
+ * Defense-in-depth check that a bookmark span is safe for single-paragraph offline text fill.
+ */
+export function isSafeEditableBookmarkSpan(
+  xml: string,
+  startTagStart: number,
+  startTagEnd: number,
+  endTagStart: number | null,
+): boolean {
+  if (endTagStart === null || endTagStart < startTagEnd) return false;
+  const innerSlice = xml.slice(startTagEnd, endTagStart);
+  if (CROSS_STRUCTURE_TAG_REGEX.test(innerSlice)) return false;
+  return isOffsetInEditableParagraphContext(xml, startTagStart);
+}
 
 /**
  * Analyze a Word / WPS Writer OOXML document (.docx/.docm/.dotx/.dotm).
@@ -188,15 +257,21 @@ export function analyzeDocx(
     const xml = decodeUtf8(files[partPath]);
     const partLabel = formatPartLabel(partPath);
 
-    // 1. Collect bookmarks in this part
+    // 1. Collect bookmarks in this part (single O(xml.length) pass for paragraph context)
     const spans = findBookmarkSpansInXml(xml);
+    const editableParagraphFlags = computeEditableParagraphFlags(
+      xml,
+      spans.map((s) => s.startTagStart),
+    );
     spans.forEach((span, idx) => {
       const hasEndMarker = span.endTagStart !== null && span.endTagStart >= span.startTagEnd;
       const innerSlice = hasEndMarker ? xml.slice(span.startTagEnd, span.endTagStart!) : '';
       const fullText = extractPlainTextFromWordXml(innerSlice);
       const isEmpty = fullText.trim().length === 0 && !/<w:(drawing|pict|object)\b/i.test(innerSlice);
-      const isCrossStructure = hasEndMarker && CROSS_STRUCTURE_TAG_REGEX.test(innerSlice);
-      // Safe offline text replacement requires a matched end marker and no structural/nested elements inside
+      const insideParagraph = hasEndMarker && editableParagraphFlags[idx];
+      const isCrossStructure =
+        hasEndMarker && (CROSS_STRUCTURE_TAG_REGEX.test(innerSlice) || !insideParagraph);
+      // Safe offline text replacement requires a matched end marker inside a <w:p> and no structural/nested elements
       const isTextEditable = hasEndMarker && !isCrossStructure;
 
       const textPreview =

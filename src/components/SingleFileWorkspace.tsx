@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -30,7 +30,6 @@ import {
   extractExternalRefs,
   isBuiltInName,
   makeScopeKey,
-  writeWorkbookChanges,
   type DefinedNameDraft,
   type DefinedNameEntry,
   type DiagnosticCategory,
@@ -38,24 +37,36 @@ import {
   type NameReference,
   type WorkbookAnalysis,
 } from '../core';
+import { writeWorkbookChangesAsync } from '../workers/ooxmlClient';
 import { fmt, type Translations } from '../i18n';
 import {
   isTauriRuntime,
   openInSystemApp,
+  saveOfficeBytes,
   saveTextFile,
-  saveWorkbookBytes,
 } from '../platform/bridge';
+import { loadPreferences, savePreferences } from '../platform/preferences';
+import { useUndoRedo } from '../hooks/useUndoRedo';
 import { BatchRenameModal } from './BatchRenameModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ImportModal } from './ImportModal';
 import { NameEditModal } from './NameEditModal';
 import { SmartCleanModal } from './SmartCleanModal';
+import { CopyButton } from './shared/CopyButton';
+import {
+  SortableTh,
+  nextSortState,
+  useTableVirtualizer,
+  type SortState,
+} from './shared/VirtualTableSupport';
 
 interface SingleFileWorkspaceProps {
   t: Translations;
   analysis: WorkbookAnalysis;
   rawBytes: Uint8Array;
   isOpenInApp?: boolean;
+  isActiveView?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
   onSwitchToLive?: () => void;
   onOpenFile: () => void;
   onToast: (message: string, tone?: 'success' | 'info' | 'error') => void;
@@ -94,14 +105,21 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
   analysis,
   rawBytes,
   isOpenInApp,
+  isActiveView = true,
+  onDirtyChange,
   onSwitchToLive,
   onOpenFile,
   onToast,
 }) => {
-  const [drafts, setDrafts] = useState<DefinedNameDraft[]>(() => entriesToDrafts(analysis.names));
-  const [inlineDeletedIds, setInlineDeletedIds] = useState<Set<string>>(new Set());
-  const [undoStack, setUndoStack] = useState<DefinedNameDraft[][]>([]);
-  const [redoStack, setRedoStack] = useState<DefinedNameDraft[][]>([]);
+  const history = useUndoRedo<{ drafts: DefinedNameDraft[]; inlineDeletedIds: string[] }>({
+    drafts: entriesToDrafts(analysis.names),
+    inlineDeletedIds: [],
+  });
+  const drafts = history.present.drafts;
+  const inlineDeletedIds = useMemo(
+    () => new Set(history.present.inlineDeletedIds),
+    [history.present.inlineDeletedIds],
+  );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeId, setActiveId] = useState<string | null>(() => analysis.names[0]?.id ?? null);
   const [filter, setFilter] = useState<FilterKey>('all');
@@ -117,76 +135,22 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [removeOrphanExtOnSave, setRemoveOrphanExtOnSave] = useState(true);
+  const [createBackupOnOverwrite, setCreateBackupOnOverwrite] = useState(
+    () => loadPreferences().createBackupOnOverwrite,
+  );
+  const [pivotWarnings, setPivotWarnings] = useState<string[]>([]);
   const [showSmartCleanModal, setShowSmartCleanModal] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Sync drafts when a new workbook is loaded
-  const analysisKey = `${analysis.fileName}_${analysis.fileSize}_${analysis.names.length}`;
-  const [prevKey, setPrevKey] = useState(analysisKey);
-  if (analysisKey !== prevKey) {
-    setPrevKey(analysisKey);
-    setDrafts(entriesToDrafts(analysis.names));
-    setInlineDeletedIds(new Set());
-    setUndoStack([]);
-    setRedoStack([]);
-    setSelectedIds(new Set());
-    setActiveId(analysis.names[0]?.id ?? null);
-    setFilter('all');
-    setSearch('');
-  }
+  const commitDrafts = useCallback(
+    (updater: (prev: DefinedNameDraft[]) => DefinedNameDraft[]) => {
+      history.commit((prev) => ({ ...prev, drafts: updater(prev.drafts) }));
+    },
+    [history],
+  );
 
-  const commitDrafts = useCallback((updater: (prev: DefinedNameDraft[]) => DefinedNameDraft[]) => {
-    setDrafts((prev) => {
-      const next = updater(prev);
-      setUndoStack((stack) => [...stack.slice(-39), prev]);
-      setRedoStack([]);
-      return next;
-    });
-  }, []);
-
-  const handleUndo = useCallback(() => {
-    setUndoStack((stack) => {
-      if (stack.length === 0) return stack;
-      const previous = stack[stack.length - 1];
-      setDrafts((curr) => {
-        setRedoStack((r) => [...r.slice(-39), curr]);
-        return previous;
-      });
-      return stack.slice(0, -1);
-    });
-  }, []);
-
-  const handleRedo = useCallback(() => {
-    setRedoStack((stack) => {
-      if (stack.length === 0) return stack;
-      const next = stack[stack.length - 1];
-      setDrafts((curr) => {
-        setUndoStack((u) => [...u.slice(-39), curr]);
-        return next;
-      });
-      return stack.slice(0, -1);
-    });
-  }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
-        e.preventDefault();
-        handleUndo();
-      } else if (
-        (e.ctrlKey || e.metaKey) &&
-        (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))
-      ) {
-        e.preventDefault();
-        handleRedo();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo]);
+  const handleUndo = history.undo;
+  const handleRedo = history.redo;
 
   const originalById = useMemo(
     () => new Map(analysis.names.map((n) => [n.id, n])),
@@ -290,6 +254,19 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
     return counts;
   }, [mergedRows]);
 
+  const [sort, setSort] = useState<SortState<'name' | 'scope' | 'refs' | 'status'> | null>(null);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+
+  const regexInvalid = useMemo(() => {
+    if (!regexMode || !search.trim()) return false;
+    try {
+      new RegExp(search.trim(), 'i');
+      return false;
+    } catch {
+      return true;
+    }
+  }, [regexMode, search]);
+
   const filteredRows = useMemo(() => {
     let list = mergedRows;
     if (filter !== 'all') {
@@ -301,7 +278,11 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
         try {
           const re = new RegExp(q, 'i');
           list = list.filter(
-            (r) => re.test(r.draft.name) || re.test(r.draft.refersTo) || re.test(r.draft.comment),
+            (r) =>
+              re.test(r.draft.name) ||
+              re.test(r.draft.refersTo) ||
+              re.test(r.draft.comment) ||
+              re.test(r.scopeName),
           );
         } catch {
           return [];
@@ -317,8 +298,29 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
         );
       }
     }
+    if (sort) {
+      const dir = sort.dir === 'asc' ? 1 : -1;
+      list = [...list].sort((a, b) => {
+        switch (sort.key) {
+          case 'name':
+            return a.draft.name.localeCompare(b.draft.name) * dir;
+          case 'scope':
+            return a.scopeName.localeCompare(b.scopeName) * dir;
+          case 'refs':
+            return (a.references.length - b.references.length) * dir;
+          case 'status':
+            return (a.categories.length - b.categories.length) * dir;
+        }
+      });
+    }
     return list;
-  }, [mergedRows, filter, search, regexMode]);
+  }, [mergedRows, filter, search, regexMode, sort]);
+
+  const { virtualizer, virtualItems, paddingTop, paddingBottom } = useTableVirtualizer(
+    filteredRows.length,
+    tableScrollRef,
+    42,
+  );
 
   // Diff stats vs original workbook
   const diffStats = useMemo(() => {
@@ -354,33 +356,39 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
     };
   }, [drafts, originalById, analysis.names.length]);
 
+  useEffect(() => {
+    onDirtyChange?.(diffStats.hasChanges);
+  }, [diffStats.hasChanges, onDirtyChange]);
+
   const activeRow = useMemo(
     () => mergedRows.find((r) => r.draft.id === activeId) ?? null,
     [mergedRows, activeId],
   );
 
-  const requestDelete = (ids: string[]) => {
-    if (ids.length === 0) return;
-    const rows = mergedRows.filter((r) => ids.includes(r.draft.id));
-    const hasBuiltIn = rows.some((r) => r.isBuiltIn);
-    const hasReferenced = rows.some((r) => r.references.length > 0);
-    if (hasBuiltIn || hasReferenced) {
-      setPendingDeleteIds(ids);
-      return;
-    }
-    executeDelete(ids);
-  };
+  const requestDelete = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const rows = mergedRows.filter((r) => ids.includes(r.draft.id));
+      const hasBuiltIn = rows.some((r) => r.isBuiltIn);
+      const hasReferenced = rows.some((r) => r.references.length > 0);
+      if (hasBuiltIn || hasReferenced) {
+        setPendingDeleteIds(ids);
+        return;
+      }
+      executeDelete(ids);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mergedRows],
+  );
 
   const executeDelete = (ids: string[], inlineBeforeDelete = false) => {
     const idSet = new Set(ids);
-    if (inlineBeforeDelete) {
-      setInlineDeletedIds((prev) => {
-        const next = new Set(prev);
-        for (const id of ids) next.add(id);
-        return next;
-      });
-    }
-    commitDrafts((prev) => prev.filter((d) => !idSet.has(d.id)));
+    history.commit((prev) => ({
+      drafts: prev.drafts.filter((d) => !idSet.has(d.id)),
+      inlineDeletedIds: inlineBeforeDelete
+        ? Array.from(new Set([...prev.inlineDeletedIds, ...ids]))
+        : prev.inlineDeletedIds,
+    }));
     setSelectedIds((prev) => {
       const next = new Set(prev);
       for (const id of ids) next.delete(id);
@@ -391,6 +399,80 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
     }
     setPendingDeleteIds(null);
   };
+
+  useEffect(() => {
+    if (!isActiveView) return;
+    const anyModalOpen = Boolean(
+      editModal ||
+        showBatchRename ||
+        showImport ||
+        pendingDeleteIds ||
+        showSaveModal ||
+        showSmartCleanModal,
+    );
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && key === 'f') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && key === 's') {
+        e.preventDefault();
+        if (!anyModalOpen) setShowSaveModal(true);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      if (anyModalOpen) return;
+      if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if ((e.ctrlKey || e.metaKey) && (key === 'y' || (e.shiftKey && key === 'z'))) {
+        e.preventDefault();
+        handleRedo();
+      } else if (e.key === 'Delete') {
+        const targets = selectedIds.size > 0 ? Array.from(selectedIds) : activeId ? [activeId] : [];
+        if (targets.length > 0) {
+          e.preventDefault();
+          requestDelete(targets);
+        }
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (filteredRows.length === 0) return;
+        e.preventDefault();
+        const curIdx = filteredRows.findIndex((r) => r.draft.id === activeId);
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? Math.min(filteredRows.length - 1, curIdx < 0 ? 0 : curIdx + 1)
+            : Math.max(0, curIdx < 0 ? 0 : curIdx - 1);
+        setActiveId(filteredRows[nextIdx].draft.id);
+        virtualizer.scrollToIndex(nextIdx, { align: 'auto' });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    isActiveView,
+    editModal,
+    showBatchRename,
+    showImport,
+    pendingDeleteIds,
+    showSaveModal,
+    showSmartCleanModal,
+    handleUndo,
+    handleRedo,
+    selectedIds,
+    activeId,
+    requestDelete,
+    filteredRows,
+    virtualizer,
+  ]);
 
   const handleToggleVisibility = (ids: string[], hidden: boolean) => {
     const idSet = new Set(ids);
@@ -403,14 +485,28 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
 
   const handleSaveExport = async () => {
     try {
-      const res = writeWorkbookChanges(rawBytes, {
+      const res = await writeWorkbookChangesAsync(rawBytes, {
         drafts,
         inlineDeletedIds: Array.from(inlineDeletedIds),
         removeOrphanExternalLinks: removeOrphanExtOnSave,
       });
       const suggested = buildCleanedFileName(analysis.fileName);
-      const savedPath = await saveWorkbookBytes(res.bytes, suggested, analysis.filePath);
+      const savedPath = await saveOfficeBytes(res.bytes, suggested, analysis.filePath, {
+        document: false,
+        createBackupOnOverwrite,
+      });
       setShowSaveModal(false);
+      if (res.summary.pivotWarnings.length > 0) {
+        setPivotWarnings(
+          res.summary.pivotWarnings.map((w) =>
+            w.newName
+              ? `${w.location}: ${w.oldName} → ${w.newName} (${w.filePath})`
+              : `${w.location}: ${w.oldName} (${w.filePath})`,
+          ),
+        );
+      } else {
+        setPivotWarnings([]);
+      }
       if (savedPath) {
         onToast(
           fmt(t.saveSuccessToast, {
@@ -420,6 +516,22 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
           }),
           'success',
         );
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleExportText = async (
+    content: string,
+    suggestedName: string,
+    filterName: string,
+    ext: string,
+  ) => {
+    try {
+      const saved = await saveTextFile(content, suggestedName, filterName, ext);
+      if (saved) {
+        onToast(fmt(t.exportSavedToast, { file: saved }), 'success');
       }
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), 'error');
@@ -555,6 +667,8 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
         return t.sourceDataValidation;
       case 'conditionalFormatting':
         return t.sourceConditionalFormatting;
+      case 'table':
+        return t.sourceTable;
       case 'chart':
         return t.sourceChart;
       case 'pivotTable':
@@ -683,7 +797,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
           <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden">
             <button
               type="button"
-              disabled={undoStack.length === 0}
+              disabled={!history.canUndo}
               onClick={handleUndo}
               title={`${t.undo} (Ctrl+Z)`}
               className="p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-35 disabled:cursor-not-allowed"
@@ -692,7 +806,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
             </button>
             <button
               type="button"
-              disabled={redoStack.length === 0}
+              disabled={!history.canRedo}
               onClick={handleRedo}
               title={`${t.redo} (Ctrl+Y)`}
               className="p-1.5 border-l border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35 disabled:cursor-not-allowed"
@@ -705,8 +819,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => {
-                commitDrafts(() => entriesToDrafts(analysis.names));
-                setInlineDeletedIds(new Set());
+                history.commit({ drafts: entriesToDrafts(analysis.names), inlineDeletedIds: [] });
                 setSelectedIds(new Set());
               }}
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
@@ -743,6 +856,31 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
               {t.switchToLiveBtn}
             </button>
           )}
+        </div>
+      )}
+
+      {/* PivotTable Warning Banner after save */}
+      {pivotWarnings.length > 0 && (
+        <div className="shrink-0 bg-amber-50 border-b border-amber-200 px-5 py-2 flex items-start justify-between gap-3 text-xs text-amber-950">
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+            <div className="space-y-0.5 select-text">
+              <div className="font-semibold text-amber-900">{t.savePivotWarningsTitle}</div>
+              <ul className="list-disc pl-4 space-y-0.5 text-[11px] font-mono">
+                {pivotWarnings.map((w, idx) => (
+                  <li key={idx}>{w}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPivotWarnings([])}
+            className="shrink-0 rounded px-1.5 py-0.5 text-amber-700 hover:bg-amber-100"
+            aria-label={t.close}
+          >
+            ×
+          </button>
         </div>
       )}
 
@@ -783,11 +921,17 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
           <div className="relative">
             <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
+              ref={searchInputRef}
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.searchPlaceholder}
-              className="w-56 rounded-lg border border-slate-200 bg-white pl-8 pr-14 py-1.5 text-xs focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+              title={regexInvalid ? t.invalidRegexHint : undefined}
+              className={`w-56 rounded-lg border bg-white pl-8 pr-14 py-1.5 text-xs focus:outline-none focus:ring-2 ${
+                regexInvalid
+                  ? 'border-rose-400 text-rose-700 focus:border-rose-500 focus:ring-rose-500/20'
+                  : 'border-slate-200 focus:border-emerald-500 focus:ring-emerald-500/20'
+              }`}
             />
             <button
               type="button"
@@ -824,7 +968,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
           <button
             type="button"
             onClick={() =>
-              saveTextFile(
+              void handleExportText(
                 exportRowsToCsv(
                   mergedRows.map((r) => ({
                     name: r.draft.name,
@@ -850,7 +994,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
           <button
             type="button"
             onClick={() =>
-              saveTextFile(
+              void handleExportText(
                 exportRowsToJson(
                   analysis.fileName,
                   mergedRows.map((r) => ({
@@ -927,7 +1071,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
       {/* Split Pane: Left Table + Right Reference Inspector */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left: Names Table */}
-        <div className="flex-1 min-w-0 overflow-auto bg-white">
+        <div ref={tableScrollRef} className="flex-1 min-w-0 overflow-auto bg-white">
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
               <tr>
@@ -942,11 +1086,36 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                     className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"
                   />
                 </th>
-                <th className="px-3 py-2.5">{t.colName}</th>
-                <th className="px-3 py-2.5 w-28">{t.colScope}</th>
+                <SortableTh
+                  label={t.colName}
+                  sortKey="name"
+                  sort={sort}
+                  onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                  className="px-3 py-2.5"
+                />
+                <SortableTh
+                  label={t.colScope}
+                  sortKey="scope"
+                  sort={sort}
+                  onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                  className="px-3 py-2.5 w-28"
+                />
                 <th className="px-3 py-2.5">{t.colRefersTo}</th>
-                <th className="px-3 py-2.5 w-16 text-right">{t.colRefs}</th>
-                <th className="px-3 py-2.5 w-40">{t.colStatus}</th>
+                <SortableTh
+                  label={t.colRefs}
+                  sortKey="refs"
+                  sort={sort}
+                  onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                  align="right"
+                  className="px-3 py-2.5 w-16 text-right"
+                />
+                <SortableTh
+                  label={t.colStatus}
+                  sortKey="status"
+                  sort={sort}
+                  onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                  className="px-3 py-2.5 w-40"
+                />
                 <th className="px-3 py-2.5 w-24 text-right">{t.colActions}</th>
               </tr>
             </thead>
@@ -958,10 +1127,17 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                   </td>
                 </tr>
               ) : (
-                filteredRows.map((row) => {
-                  const isActive = row.draft.id === activeId;
-                  const isChecked = selectedIds.has(row.draft.id);
-                  return (
+                <>
+                  {paddingTop > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={7} style={{ height: paddingTop, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                  {virtualItems.map((vItem) => {
+                    const row = filteredRows[vItem.index];
+                    const isActive = row.draft.id === activeId;
+                    const isChecked = selectedIds.has(row.draft.id);
+                    return (
                     <tr
                       key={row.draft.id}
                       onClick={() => {
@@ -1075,7 +1251,13 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                       </td>
                     </tr>
                   );
-                })
+                })}
+                  {paddingBottom > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={7} style={{ height: paddingBottom, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                </>
               )}
             </tbody>
           </table>
@@ -1141,8 +1323,15 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                             : fmt(t.extLinkActive, { n: link.referenceCount })}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-500 break-all font-mono">
-                        {link.target}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="text-[11px] text-slate-500 break-all font-mono select-text">
+                          {link.target}
+                        </div>
+                        <CopyButton
+                          text={link.target}
+                          title={t.copyText}
+                          onCopied={() => onToast(t.copiedToast, 'info')}
+                        />
                       </div>
                     </div>
                   ))
@@ -1179,10 +1368,15 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                   </div>
 
                   <div>
-                    <div className="text-[11px] font-medium text-slate-500 mb-1">
-                      {t.colRefersTo}
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[11px] font-medium text-slate-500">{t.colRefersTo}</span>
+                      <CopyButton
+                        text={`=${activeRow.draft.refersTo}`}
+                        title={t.copyText}
+                        onCopied={() => onToast(t.copiedToast, 'info')}
+                      />
                     </div>
-                    <pre className="rounded-lg bg-slate-900 text-emerald-300 p-2.5 text-[11px] font-mono whitespace-pre-wrap break-all">
+                    <pre className="rounded-lg bg-slate-900 text-emerald-300 p-2.5 text-[11px] font-mono whitespace-pre-wrap break-all select-text">
                       ={activeRow.draft.refersTo}
                     </pre>
                   </div>
@@ -1468,6 +1662,22 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
             />
             <span className="text-slate-700">{t.saveSummaryOrphanExt}</span>
           </label>
+
+          {isTauriRuntime() && analysis.filePath && (
+            <label className="flex items-start gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={createBackupOnOverwrite}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setCreateBackupOnOverwrite(checked);
+                  savePreferences({ createBackupOnOverwrite: checked });
+                }}
+                className="h-4 w-4 mt-0.5 rounded border-slate-300 text-emerald-600"
+              />
+              <span className="text-slate-700">{t.saveCreateBackupLabel}</span>
+            </label>
+          )}
 
           {diffStats.hasChanges && (
             <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">

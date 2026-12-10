@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, ShieldCheck, X } from 'lucide-react';
 import type { Translations } from '../i18n';
+import { ModalShell } from './shared/ModalShell';
 
 interface ConfirmDialogProps {
   t: Translations;
@@ -27,9 +28,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   children,
 }) => {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[1px] p-4">
-      <div className="w-full max-w-md rounded-xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
+    <ModalShell onClose={onCancel} ariaLabel={title} maxWidthClass="max-w-md">
+      <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
           <div className="flex items-center gap-2">
             {tone === 'danger' ? (
               <AlertTriangle className="h-4 w-4 text-rose-600" />
@@ -78,7 +78,6 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             {confirmLabel}
           </button>
         </div>
-      </div>
-    </div>
+      </ModalShell>
   );
 };

@@ -43,18 +43,16 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run full test suite
-        run: |
-          pnpm test
-          cargo test --manifest-path src-tauri/Cargo.toml
-
-      - name: Build release executable
-        run: pnpm exec tauri build --no-bundle
-
-      - name: Prepare release artifacts
+      - name: Verify version consistency & tag match
         shell: pwsh
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tauri = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $cargo = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches.Groups[1].Value
+          if ($version -ne $tauri -or $version -ne $cargo) {
+            Write-Error "Version mismatch across package.json ($version), tauri.conf.json ($tauri), Cargo.toml ($cargo)."
+            exit 1
+          }
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             $tagVersion = $env:GITHUB_REF_NAME -replace '^v', ''
             if ($tagVersion -ne $version) {
@@ -62,49 +60,19 @@ jobs:
               exit 1
             }
           }
-          New-Item -ItemType Directory -Force -Path release | Out-Null
-          $src = 'src-tauri/target/release/sheet-name-manager.exe'
-          $exeName = "sheet-name-manager-v$version-win-x64.exe"
-          $dest = "release/$exeName"
-          Copy-Item $src $dest
-
-          # Build portable ZIP bundle containing versioned exe + user guide + SmartScreen tip
-          $stageDir = "release/stage/sheet-name-manager-v$version"
-          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
-          Copy-Item $dest "$stageDir/Office-WPS名称书签助手-v$version.exe"
-          if (Test-Path 'docs/使用说明书.pdf') {
-            Copy-Item 'docs/使用说明书.pdf' "$stageDir/使用说明书.pdf"
-          } elseif (Test-Path 'docs/使用说明书.docx') {
-            Copy-Item 'docs/使用说明书.docx' "$stageDir/使用说明书.docx"
-          }
-          @(
-            "Office·WPS 名称书签助手 v$version — 首次启动提示",
-            '如 Windows 弹出「已保护你的电脑」蓝色提醒框，请点击「更多信息」→「仍要运行」（仅首次需要）。',
-            '详细教程见同目录《使用说明书》或在软件右上角点击「使用说明」。'
-          ) | Out-File -FilePath "$stageDir/双击打不开点这里看说明.txt" -Encoding utf8
-
-          $zipName = "sheet-name-manager-v$version-win-x64-portable.zip"
-          $zipDest = "release/$zipName"
-          Compress-Archive -Path $stageDir -DestinationPath $zipDest -Force
-
-          $hashExe = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLower()
-          $hashZip = (Get-FileHash $zipDest -Algorithm SHA256).Hash.ToLower()
-          @(
-            "$hashExe  $exeName",
-            "$hashZip  $zipName"
-          ) | Out-File -FilePath release/SHA256SUMS.txt -Encoding utf8
-          Get-Content release/SHA256SUMS.txt
-
-          # Extract only the current version's section from CHANGELOG.md for release notes
-          $changelog = Get-Content CHANGELOG.md -Raw
-          $escaped = [regex]::Escape($version)
-          $m = [regex]::Match($changelog, "(?ms)^## \[$escaped\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)")
-          if ($m.Success) {
-            $m.Groups[1].Value.Trim() | Out-File -FilePath release/NOTES.md -Encoding utf8
-          } else {
-            "Release v$version" | Out-File -FilePath release/NOTES.md -Encoding utf8
-          }
           "RELEASE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Run full test suite
+        run: |
+          pnpm test
+          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Build release executable
+        run: pnpm exec tauri build --no-bundle
+
+      - name: Package release artifacts via unified script
+        run: node scripts/pack-release.mjs --ci --notes
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

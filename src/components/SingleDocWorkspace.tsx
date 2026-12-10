@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bookmark,
@@ -20,7 +20,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  DEFAULT_DOCX_CLEANUP_RULE,
   bookmarkEntriesToDrafts,
   buildCleanedFileName,
   exportBookmarksToCsv,
@@ -30,15 +29,14 @@ import {
   isProtectedBookmarkName,
   parseImportedBookmarkFills,
   validateBookmarkName,
-  writeDocxChanges,
   type DocxAnalysis,
   type DocxBookmarkDraft,
   type DocxBookmarkEntry,
   type DocxBookmarkReference,
-  type DocxCleanupRule,
   type DocxDiagnosticCategory,
   type ImportedBookmarkFillRow,
 } from '../core';
+import { writeDocxChangesAsync } from '../workers/ooxmlClient';
 import { fmt, type Translations } from '../i18n';
 import {
   isTauriRuntime,
@@ -46,14 +44,28 @@ import {
   saveOfficeBytes,
   saveTextFile,
 } from '../platform/bridge';
+import { loadPreferences, savePreferences } from '../platform/preferences';
+import { useUndoRedo } from '../hooks/useUndoRedo';
 import { BookmarkEditModal } from './BookmarkEditModal';
 import { ConfirmDialog } from './ConfirmDialog';
+import { DocSmartCleanModal } from './DocSmartCleanModal';
+import { CopyButton } from './shared/CopyButton';
+import { ModalShell } from './shared/ModalShell';
+import {
+  SortableTh,
+  VirtualPreviewList,
+  nextSortState,
+  useTableVirtualizer,
+  type SortState,
+} from './shared/VirtualTableSupport';
 
 interface SingleDocWorkspaceProps {
   t: Translations;
   analysis: DocxAnalysis;
   rawBytes: Uint8Array;
   isOpenInApp?: boolean;
+  isActiveView?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
   onSwitchToLive?: () => void;
   onOpenFile: () => void;
   onToast: (message: string, tone?: 'success' | 'info' | 'error') => void;
@@ -86,15 +98,14 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
   analysis,
   rawBytes,
   isOpenInApp,
+  isActiveView = true,
+  onDirtyChange,
   onSwitchToLive,
   onOpenFile,
   onToast,
 }) => {
-  const [drafts, setDrafts] = useState<DocxBookmarkDraft[]>(() =>
-    bookmarkEntriesToDrafts(analysis.bookmarks),
-  );
-  const [undoStack, setUndoStack] = useState<DocxBookmarkDraft[][]>([]);
-  const [redoStack, setRedoStack] = useState<DocxBookmarkDraft[][]>([]);
+  const history = useUndoRedo<DocxBookmarkDraft[]>(bookmarkEntriesToDrafts(analysis.bookmarks));
+  const drafts = history.present;
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeId, setActiveId] = useState<string | null>(() => analysis.bookmarks[0]?.id ?? null);
   const [filter, setFilter] = useState<DocFilterKey>('all');
@@ -105,76 +116,18 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
   const [editingDraft, setEditingDraft] = useState<DocxBookmarkDraft | null>(null);
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
   const [showSmartClean, setShowSmartClean] = useState(false);
-  const [cleanRule, setCleanRule] = useState<DocxCleanupRule>(DEFAULT_DOCX_CLEANUP_RULE);
   const [showBatchFill, setShowBatchFill] = useState(false);
   const [fillRows, setFillRows] = useState<ImportedBookmarkFillRow[]>([]);
   const [fillFileName, setFillFileName] = useState('');
   const [showSaveModal, setShowSaveModal] = useState(false);
+  const [createBackupOnOverwrite, setCreateBackupOnOverwrite] = useState(
+    () => loadPreferences().createBackupOnOverwrite,
+  );
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const analysisKey = `${analysis.fileName}_${analysis.fileSize}_${analysis.bookmarks.length}`;
-  const [prevKey, setPrevKey] = useState(analysisKey);
-  if (analysisKey !== prevKey) {
-    setPrevKey(analysisKey);
-    setDrafts(bookmarkEntriesToDrafts(analysis.bookmarks));
-    setUndoStack([]);
-    setRedoStack([]);
-    setSelectedIds(new Set());
-    setActiveId(analysis.bookmarks[0]?.id ?? null);
-    setFilter('all');
-    setSearch('');
-  }
-
-  const commitDrafts = useCallback((updater: (prev: DocxBookmarkDraft[]) => DocxBookmarkDraft[]) => {
-    setDrafts((prev) => {
-      const next = updater(prev);
-      setUndoStack((stack) => [...stack.slice(-39), prev]);
-      setRedoStack([]);
-      return next;
-    });
-  }, []);
-
-  const handleUndo = useCallback(() => {
-    setUndoStack((stack) => {
-      if (stack.length === 0) return stack;
-      const previous = stack[stack.length - 1];
-      setDrafts((curr) => {
-        setRedoStack((r) => [...r.slice(-39), curr]);
-        return previous;
-      });
-      return stack.slice(0, -1);
-    });
-  }, []);
-
-  const handleRedo = useCallback(() => {
-    setRedoStack((stack) => {
-      if (stack.length === 0) return stack;
-      const next = stack[stack.length - 1];
-      setDrafts((curr) => {
-        setUndoStack((u) => [...u.slice(-39), curr]);
-        return next;
-      });
-      return stack.slice(0, -1);
-    });
-  }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
-        e.preventDefault();
-        handleUndo();
-      } else if (
-        (e.ctrlKey || e.metaKey) &&
-        (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))
-      ) {
-        e.preventDefault();
-        handleRedo();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo]);
+  const commitDrafts = history.commit;
+  const handleUndo = history.undo;
+  const handleRedo = history.redo;
 
   const originalById = useMemo(
     () => new Map(analysis.bookmarks.map((b) => [b.id, b])),
@@ -223,6 +176,19 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
     return counts;
   }, [mergedRows]);
 
+  const [sort, setSort] = useState<SortState<'name' | 'location' | 'refs' | 'status'> | null>(null);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+
+  const regexInvalid = useMemo(() => {
+    if (!regexMode || !search.trim()) return false;
+    try {
+      new RegExp(search.trim(), 'i');
+      return false;
+    } catch {
+      return true;
+    }
+  }, [regexMode, search]);
+
   const filteredRows = useMemo(() => {
     let list = mergedRows;
     if (filter !== 'all') {
@@ -233,7 +199,12 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
       if (regexMode) {
         try {
           const re = new RegExp(q, 'i');
-          list = list.filter((r) => re.test(r.draft.name) || re.test(r.draft.text));
+          list = list.filter(
+            (r) =>
+              re.test(r.draft.name) ||
+              re.test(r.draft.text) ||
+              re.test(r.original.partLabel),
+          );
         } catch {
           return [];
         }
@@ -247,8 +218,29 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
         );
       }
     }
+    if (sort) {
+      const dir = sort.dir === 'asc' ? 1 : -1;
+      list = [...list].sort((a, b) => {
+        switch (sort.key) {
+          case 'name':
+            return a.draft.name.localeCompare(b.draft.name) * dir;
+          case 'location':
+            return a.original.partLabel.localeCompare(b.original.partLabel) * dir;
+          case 'refs':
+            return (a.original.references.length - b.original.references.length) * dir;
+          case 'status':
+            return (a.categories.length - b.categories.length) * dir;
+        }
+      });
+    }
     return list;
-  }, [mergedRows, filter, search, regexMode]);
+  }, [mergedRows, filter, search, regexMode, sort]);
+
+  const { virtualizer, virtualItems, paddingTop, paddingBottom } = useTableVirtualizer(
+    filteredRows.length,
+    tableScrollRef,
+    42,
+  );
 
   const diffStats = useMemo(() => {
     const removed = analysis.bookmarks.length - drafts.length;
@@ -266,52 +258,113 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
     };
   }, [drafts, analysis.bookmarks.length]);
 
+  useEffect(() => {
+    onDirtyChange?.(diffStats.hasChanges);
+  }, [diffStats.hasChanges, onDirtyChange]);
+
   const activeRow = useMemo(
     () => mergedRows.find((r) => r.draft.id === activeId) ?? null,
     [mergedRows, activeId],
   );
 
-  const smartCleanMatches = useMemo(() => {
-    return mergedRows.filter((row) => {
-      if (cleanRule.protectSystemBookmarks && row.categories.includes('protected')) return false;
-      if (cleanRule.protectReferenced && row.original.references.length > 0) return false;
-      return (
-        (cleanRule.removeJunk && row.categories.includes('junk')) ||
-        (cleanRule.removeEmpty && row.categories.includes('empty')) ||
-        (cleanRule.removeHidden && row.categories.includes('hidden')) ||
-        (cleanRule.removeUnused && row.categories.includes('unused'))
-      );
-    });
-  }, [mergedRows, cleanRule]);
+  const executeDelete = useCallback(
+    (ids: string[]) => {
+      const idSet = new Set(ids);
+      commitDrafts((prev) => prev.filter((d) => !idSet.has(d.id)));
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of ids) next.delete(id);
+        return next;
+      });
+      setActiveId((cur) => (cur && idSet.has(cur) ? null : cur));
+      setPendingDeleteIds(null);
+    },
+    [commitDrafts],
+  );
 
-  const requestDelete = (ids: string[]) => {
-    if (ids.length === 0) return;
-    const rows = mergedRows.filter((r) => ids.includes(r.draft.id));
-    if (rows.some((r) => r.categories.includes('protected') || r.original.references.length > 0)) {
-      setPendingDeleteIds(ids);
-      return;
-    }
-    executeDelete(ids);
-  };
+  const requestDelete = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const rows = mergedRows.filter((r) => ids.includes(r.draft.id));
+      if (rows.some((r) => r.categories.includes('protected') || r.original.references.length > 0)) {
+        setPendingDeleteIds(ids);
+        return;
+      }
+      executeDelete(ids);
+    },
+    [mergedRows, executeDelete],
+  );
 
-  const executeDelete = (ids: string[]) => {
-    const idSet = new Set(ids);
-    commitDrafts((prev) => prev.filter((d) => !idSet.has(d.id)));
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      for (const id of ids) next.delete(id);
-      return next;
-    });
-    if (activeId && idSet.has(activeId)) setActiveId(null);
-    setPendingDeleteIds(null);
-  };
+  useEffect(() => {
+    if (!isActiveView) return;
+    const anyModalOpen = Boolean(
+      editingDraft || pendingDeleteIds || showSmartClean || showBatchFill || showSaveModal,
+    );
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && key === 'f') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && key === 's') {
+        e.preventDefault();
+        if (!anyModalOpen) setShowSaveModal(true);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (anyModalOpen) return;
+      if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if ((e.ctrlKey || e.metaKey) && (key === 'y' || (e.shiftKey && key === 'z'))) {
+        e.preventDefault();
+        handleRedo();
+      } else if (e.key === 'Delete') {
+        const targets = selectedIds.size > 0 ? Array.from(selectedIds) : activeId ? [activeId] : [];
+        if (targets.length > 0) {
+          e.preventDefault();
+          requestDelete(targets);
+        }
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (filteredRows.length === 0) return;
+        e.preventDefault();
+        const curIdx = filteredRows.findIndex((r) => r.draft.id === activeId);
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? Math.min(filteredRows.length - 1, curIdx < 0 ? 0 : curIdx + 1)
+            : Math.max(0, curIdx < 0 ? 0 : curIdx - 1);
+        setActiveId(filteredRows[nextIdx].draft.id);
+        virtualizer.scrollToIndex(nextIdx, { align: 'auto' });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    isActiveView,
+    editingDraft,
+    pendingDeleteIds,
+    showSmartClean,
+    showBatchFill,
+    showSaveModal,
+    handleUndo,
+    handleRedo,
+    selectedIds,
+    activeId,
+    requestDelete,
+    filteredRows,
+    virtualizer,
+  ]);
 
   const handleSaveExport = async () => {
     try {
-      const res = writeDocxChanges(rawBytes, { drafts });
+      const res = await writeDocxChangesAsync(rawBytes, { drafts });
       const suggested = buildCleanedFileName(analysis.fileName);
       const savedPath = await saveOfficeBytes(res.bytes, suggested, analysis.filePath, {
         document: true,
+        createBackupOnOverwrite,
       });
       setShowSaveModal(false);
       if (savedPath) {
@@ -323,6 +376,22 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
           }),
           'success',
         );
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleExportText = async (
+    content: string,
+    suggestedName: string,
+    filterName: string,
+    ext: string,
+  ) => {
+    try {
+      const saved = await saveTextFile(content, suggestedName, filterName, ext);
+      if (saved) {
+        onToast(fmt(t.exportSavedToast, { file: saved }), 'success');
       }
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), 'error');
@@ -554,7 +623,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
           <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden">
             <button
               type="button"
-              disabled={undoStack.length === 0}
+              disabled={!history.canUndo}
               onClick={handleUndo}
               title={`${t.undo} (Ctrl+Z)`}
               className="p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-35"
@@ -563,7 +632,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
             </button>
             <button
               type="button"
-              disabled={redoStack.length === 0}
+              disabled={!history.canRedo}
               onClick={handleRedo}
               title={`${t.redo} (Ctrl+Y)`}
               className="p-1.5 border-l border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35"
@@ -602,7 +671,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
         <div className="shrink-0 bg-amber-50 border-b border-amber-200 px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
           <div className="flex items-center gap-2 min-w-0">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-            <span>{t.openInAppWarning}</span>
+            <span>{t.docxOpenInAppWarning}</span>
           </div>
           {isTauriRuntime() && onSwitchToLive && (
             <button
@@ -646,15 +715,22 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
           <div className="relative">
             <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
+              ref={searchInputRef}
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={t.searchPlaceholder}
-              className="w-52 rounded-lg border border-slate-200 bg-white pl-8 pr-12 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
+              placeholder={t.docxSearchPlaceholder}
+              title={regexInvalid ? t.invalidRegexHint : undefined}
+              className={`w-52 rounded-lg border bg-white pl-8 pr-12 py-1.5 text-xs focus:outline-none focus:ring-2 ${
+                regexInvalid
+                  ? 'border-rose-400 text-rose-700 focus:border-rose-500 focus:ring-rose-500/20'
+                  : 'border-slate-200 focus:border-blue-500 focus:ring-blue-500/20'
+              }`}
             />
             <button
               type="button"
               onClick={() => setRegexMode((v) => !v)}
+              title="Regex"
               className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-[10px] font-mono font-semibold border ${
                 regexMode
                   ? 'bg-blue-600 text-white border-blue-600'
@@ -677,7 +753,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
           <button
             type="button"
             onClick={() =>
-              saveTextFile(
+              void handleExportText(
                 exportBookmarksToCsv(
                   mergedRows.map((r) => ({
                     name: r.draft.name,
@@ -703,7 +779,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
           <button
             type="button"
             onClick={() =>
-              saveTextFile(
+              void handleExportText(
                 exportBookmarksToJson(
                   analysis.fileName,
                   mergedRows.map((r) => ({
@@ -756,7 +832,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
 
       {/* Split Pane */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        <div className="flex-1 min-w-0 overflow-auto bg-white">
+        <div ref={tableScrollRef} className="flex-1 min-w-0 overflow-auto bg-white">
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
               <tr>
@@ -771,11 +847,36 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
                     className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
                   />
                 </th>
-                <th className="px-3 py-2.5">{t.docxColBookmark}</th>
-                <th className="px-3 py-2.5 w-28">{t.docxColLocation}</th>
+                <SortableTh
+                  label={t.docxColBookmark}
+                  sortKey="name"
+                  sort={sort}
+                  onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                  className="px-3 py-2.5"
+                />
+                <SortableTh
+                  label={t.docxColLocation}
+                  sortKey="location"
+                  sort={sort}
+                  onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                  className="px-3 py-2.5 w-28"
+                />
                 <th className="px-3 py-2.5">{t.docxColPreview}</th>
-                <th className="px-3 py-2.5 w-16 text-right">{t.colRefs}</th>
-                <th className="px-3 py-2.5 w-40">{t.colStatus}</th>
+                <SortableTh
+                  label={t.colRefs}
+                  sortKey="refs"
+                  sort={sort}
+                  onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                  align="right"
+                  className="px-3 py-2.5 w-16 text-right"
+                />
+                <SortableTh
+                  label={t.colStatus}
+                  sortKey="status"
+                  sort={sort}
+                  onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                  className="px-3 py-2.5 w-40"
+                />
                 <th className="px-3 py-2.5 w-20 text-right">{t.colActions}</th>
               </tr>
             </thead>
@@ -783,15 +884,22 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
               {filteredRows.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-16 text-center text-slate-400">
-                    {t.noMatchingNames}
+                    {t.docxNoMatchingBookmarks}
                   </td>
                 </tr>
               ) : (
-                filteredRows.map((row) => {
-                  const isActive = row.draft.id === activeId;
-                  const isChecked = selectedIds.has(row.draft.id);
-                  const preview = row.draft.text.replace(/\s+/g, ' ').trim();
-                  return (
+                <>
+                  {paddingTop > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={7} style={{ height: paddingTop, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                  {virtualItems.map((vItem) => {
+                    const row = filteredRows[vItem.index];
+                    const isActive = row.draft.id === activeId;
+                    const isChecked = selectedIds.has(row.draft.id);
+                    const preview = row.draft.text.replace(/\s+/g, ' ').trim();
+                    return (
                     <tr
                       key={row.draft.id}
                       onClick={() => {
@@ -892,7 +1000,13 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
                       </td>
                     </tr>
                   );
-                })
+                })}
+                  {paddingBottom > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={7} style={{ height: paddingBottom, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                </>
               )}
             </tbody>
           </table>
@@ -959,14 +1073,14 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
               </div>
             ) : !activeRow ? (
               <div className="h-full flex items-center justify-center text-center text-xs text-slate-400 px-6">
-                {t.inspectorEmpty}
+                {t.docxInspectorEmpty}
               </div>
             ) : (
               <>
                 <div className="rounded-xl bg-white border border-slate-200 p-3.5 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-mono text-sm font-semibold text-slate-900 break-all">
+                      <div className="font-mono text-sm font-semibold text-slate-900 break-all select-text">
                         {activeRow.draft.name}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
@@ -988,10 +1102,19 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
                   </div>
 
                   <div>
-                    <div className="text-[11px] font-medium text-slate-500 mb-1">
-                      {t.docxColPreview}
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[11px] font-medium text-slate-500">
+                        {t.docxColPreview}
+                      </span>
+                      {activeRow.draft.text && (
+                        <CopyButton
+                          text={activeRow.draft.text}
+                          title={t.copyText}
+                          onCopied={() => onToast(t.copiedToast, 'info')}
+                        />
+                      )}
                     </div>
-                    <pre className="rounded-lg bg-slate-900 text-sky-200 p-2.5 text-[11px] whitespace-pre-wrap break-all max-h-40 overflow-auto">
+                    <pre className="rounded-lg bg-slate-900 text-sky-200 p-2.5 text-[11px] whitespace-pre-wrap break-all max-h-40 overflow-auto select-text">
                       {activeRow.draft.text || t.docxEmptyAnchor}
                     </pre>
                   </div>
@@ -1006,14 +1129,14 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-semibold text-slate-800">{t.referencesTitle}</h4>
+                    <h4 className="text-xs font-semibold text-slate-800">{t.docxReferencesTitle}</h4>
                     <span className="text-[11px] text-slate-500 tabular-nums">
                       {activeRow.original.references.length}
                     </span>
                   </div>
                   {activeRow.original.references.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-slate-200 bg-white p-4 text-center text-[11px] text-slate-400">
-                      {t.noReferences}
+                      {t.docxNoReferences}
                     </div>
                   ) : (
                     <div className="space-y-2">
@@ -1095,187 +1218,113 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
 
       {/* Smart Clean Modal */}
       {showSmartClean && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[1px] p-4">
-          <div className="w-full max-w-2xl rounded-xl bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh]">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-amber-600" />
-                <h3 className="text-sm font-semibold text-slate-900">{t.docxSmartCleanTitle}</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSmartClean(false)}
-                className="rounded-md p-1 text-slate-400 hover:bg-slate-200/70"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="p-5 space-y-4 overflow-y-auto">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="rounded-xl border border-slate-200 p-3 space-y-2 bg-slate-50/50">
-                  {(
-                    [
-                      ['removeJunk', t.docxRuleJunk],
-                      ['removeEmpty', t.docxRuleEmpty],
-                      ['removeHidden', t.docxRuleHidden],
-                      ['removeUnused', t.docxRuleUnused],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <label key={key} className="flex items-start gap-2 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={cleanRule[key]}
-                        onChange={(e) => setCleanRule((r) => ({ ...r, [key]: e.target.checked }))}
-                        className="h-4 w-4 mt-0.5 rounded border-slate-300 text-blue-600"
-                      />
-                      <span className="text-slate-700">{label}</span>
-                    </label>
-                  ))}
-                </div>
-                <div className="rounded-xl border border-blue-200 p-3 space-y-2 bg-blue-50/30">
-                  {(
-                    [
-                      ['protectSystemBookmarks', t.docxRuleProtectSystem],
-                      ['protectReferenced', t.ruleProtectReferenced],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <label key={key} className="flex items-start gap-2 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={cleanRule[key]}
-                        onChange={(e) => setCleanRule((r) => ({ ...r, [key]: e.target.checked }))}
-                        className="h-4 w-4 mt-0.5 rounded border-slate-300 text-blue-600"
-                      />
-                      <span className="text-slate-700">{label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <div className="text-xs font-semibold text-slate-800 mb-2">
-                  {fmt(t.smartCleanMatchesCount, { n: smartCleanMatches.length })}
-                </div>
-                <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-52 overflow-y-auto">
-                  {smartCleanMatches.length === 0 ? (
-                    <div className="py-8 text-center text-xs text-slate-400">
-                      {t.noMatchingNames}
-                    </div>
-                  ) : (
-                    smartCleanMatches.map((m) => (
-                      <div key={m.draft.id} className="flex items-center justify-between px-3 py-2 text-xs">
-                        <span className="font-mono font-medium text-slate-900">{m.draft.name}</span>
-                        <span className="text-slate-500 truncate max-w-xs">
-                          {m.draft.text || t.docxEmptyAnchor}
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 bg-slate-50/70">
-              <button
-                type="button"
-                onClick={() => setShowSmartClean(false)}
-                className="rounded-lg border border-slate-200 bg-white px-4 py-1.5 text-xs font-medium text-slate-700"
-              >
-                {t.cancel}
-              </button>
-              <button
-                type="button"
-                disabled={smartCleanMatches.length === 0}
-                onClick={() => {
-                  executeDelete(smartCleanMatches.map((m) => m.draft.id));
-                  setShowSmartClean(false);
-                }}
-                className="rounded-lg bg-amber-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-40"
-              >
-                {t.smartCleanApply} ({smartCleanMatches.length})
-              </button>
-            </div>
-          </div>
-        </div>
+        <DocSmartCleanModal
+          t={t}
+          items={mergedRows.map((row) => ({
+            id: row.draft.id,
+            name: row.draft.name,
+            locationLabel: row.original.partLabel,
+            previewText: row.draft.text,
+            isProtected: row.categories.includes('protected'),
+            isJunk: row.categories.includes('junk'),
+            isHidden: row.categories.includes('hidden'),
+            isEmpty: row.categories.includes('empty'),
+            referenceCount: row.original.references.length,
+          }))}
+          onClose={() => setShowSmartClean(false)}
+          onApply={(ids) => {
+            executeDelete(ids);
+            setShowSmartClean(false);
+          }}
+        />
       )}
 
       {/* Batch Fill Modal */}
       {showBatchFill && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[1px] p-4">
-          <div className="w-full max-w-xl rounded-xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
-              <h3 className="text-sm font-semibold text-slate-900">{t.docxBatchFillTitle}</h3>
-              <button
-                type="button"
-                onClick={() => setShowBatchFill(false)}
-                className="rounded-md p-1 text-slate-400 hover:bg-slate-200/70"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="p-5 space-y-4 text-xs">
-              <p className="text-slate-600 leading-relaxed">{t.docxBatchFillHint}</p>
-              <label className="inline-flex items-center gap-2 rounded-lg border border-dashed border-blue-400 bg-blue-50/60 px-4 py-2 font-medium text-blue-800 cursor-pointer hover:bg-blue-50">
-                <Upload className="h-4 w-4" />
-                <span>{fillFileName || t.importPickFile}</span>
-                <input
-                  type="file"
-                  accept=".csv,.json"
-                  className="hidden"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    setFillFileName(f.name);
-                    try {
-                      const content = await f.text();
-                      const format = f.name.toLowerCase().endsWith('.json') ? 'json' : 'csv';
-                      setFillRows(parseImportedBookmarkFills(content, format));
-                    } catch (err) {
-                      onToast(err instanceof Error ? err.message : String(err), 'error');
-                    }
-                  }}
-                />
-              </label>
-
-              {fillRows.length > 0 && (
-                <div className="space-y-2">
-                  <div className="font-medium text-slate-800">
-                    {fmt(t.docxBatchFillMatched, {
-                      matched: matchedFillCount,
-                      total: fillRows.length,
-                    })}
-                  </div>
-                  <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-52 overflow-y-auto">
-                    {fillRows.map((row, idx) => (
-                      <div key={`${row.name}_${idx}`} className="px-3 py-2 flex justify-between gap-2">
-                        <span className="font-mono font-medium text-slate-900 shrink-0">
-                          {row.name}
-                          {row.newName ? ` → ${row.newName}` : ''}
-                        </span>
-                        <span className="text-slate-600 truncate">{row.text ?? ''}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-            <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 bg-slate-50/70">
-              <button
-                type="button"
-                onClick={() => setShowBatchFill(false)}
-                className="rounded-lg border border-slate-200 bg-white px-4 py-1.5 text-xs font-medium text-slate-700"
-              >
-                {t.cancel}
-              </button>
-              <button
-                type="button"
-                disabled={matchedFillCount === 0}
-                onClick={handleApplyBatchFill}
-                className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-40"
-              >
-                {t.docxBatchFillApply} ({matchedFillCount})
-              </button>
-            </div>
+        <ModalShell
+          onClose={() => setShowBatchFill(false)}
+          ariaLabel={t.docxBatchFillTitle}
+          maxWidthClass="max-w-xl"
+        >
+          <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
+            <h3 className="text-sm font-semibold text-slate-900">{t.docxBatchFillTitle}</h3>
+            <button
+              type="button"
+              onClick={() => setShowBatchFill(false)}
+              className="rounded-md p-1 text-slate-400 hover:bg-slate-200/70"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
-        </div>
+          <div className="p-5 space-y-4 text-xs overflow-y-auto">
+            <p className="text-slate-600 leading-relaxed">{t.docxBatchFillHint}</p>
+            <label className="inline-flex items-center gap-2 rounded-lg border border-dashed border-blue-400 bg-blue-50/60 px-4 py-2 font-medium text-blue-800 cursor-pointer hover:bg-blue-50">
+              <Upload className="h-4 w-4" />
+              <span>{fillFileName || t.importPickFile}</span>
+              <input
+                type="file"
+                accept=".csv,.json"
+                className="hidden"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  setFillFileName(f.name);
+                  try {
+                    const content = await f.text();
+                    const format = f.name.toLowerCase().endsWith('.json') ? 'json' : 'csv';
+                    setFillRows(parseImportedBookmarkFills(content, format));
+                  } catch (err) {
+                    onToast(err instanceof Error ? err.message : String(err), 'error');
+                  }
+                }}
+              />
+            </label>
+
+            {fillRows.length > 0 && (
+              <div className="space-y-2">
+                <div className="font-medium text-slate-800">
+                  {fmt(t.docxBatchFillMatched, {
+                    matched: matchedFillCount,
+                    total: fillRows.length,
+                  })}
+                </div>
+                <VirtualPreviewList
+                  items={fillRows}
+                  estimateSize={36}
+                  maxHeightClass="max-h-52"
+                  className="border border-slate-200 rounded-lg"
+                  getKey={(row, idx) => `${row.name}_${idx}`}
+                  renderItem={(row) => (
+                    <div className="px-3 py-2 flex justify-between gap-2 border-b border-slate-100">
+                      <span className="font-mono font-medium text-slate-900 shrink-0">
+                        {row.name}
+                        {row.newName ? ` → ${row.newName}` : ''}
+                      </span>
+                      <span className="text-slate-600 truncate">{row.text ?? ''}</span>
+                    </div>
+                  )}
+                />
+              </div>
+            )}
+          </div>
+          <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 bg-slate-50/70">
+            <button
+              type="button"
+              onClick={() => setShowBatchFill(false)}
+              className="rounded-lg border border-slate-200 bg-white px-4 py-1.5 text-xs font-medium text-slate-700"
+            >
+              {t.cancel}
+            </button>
+            <button
+              type="button"
+              disabled={matchedFillCount === 0}
+              onClick={handleApplyBatchFill}
+              className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-40"
+            >
+              {t.docxBatchFillApply} ({matchedFillCount})
+            </button>
+          </div>
+        </ModalShell>
       )}
 
       {/* Save Summary Confirmation */}
@@ -1303,6 +1352,21 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
               <strong className="text-blue-700">{diffStats.filled}</strong>
             </div>
           </div>
+          {isTauriRuntime() && analysis.filePath && (
+            <label className="flex items-start gap-2 pt-1 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={createBackupOnOverwrite}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setCreateBackupOnOverwrite(checked);
+                  savePreferences({ createBackupOnOverwrite: checked });
+                }}
+                className="h-4 w-4 mt-0.5 rounded border-slate-300 text-blue-600"
+              />
+              <span className="text-slate-700">{t.saveCreateBackupLabel}</span>
+            </label>
+          )}
           {(diffStats.renamed > 0 || diffStats.filled > 0) && (
             <div className="text-[11px] text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
               {t.docxSaveSummaryUpdateFields}

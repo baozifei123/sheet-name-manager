@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -10,8 +10,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
-  DEFAULT_CLEANUP_RULE,
-  DEFAULT_DOCX_CLEANUP_RULE,
   bookmarkEntriesToDrafts,
   buildBatchReportCsv,
   buildBatchReportMarkdown,
@@ -19,8 +17,6 @@ import {
   entriesToDrafts,
   selectBookmarksForCleanup,
   selectNamesForCleanup,
-  writeDocxChanges,
-  writeWorkbookChanges,
   type BatchCleanupReportItem,
   type CleanupRule,
   type DocxAnalysis,
@@ -28,8 +24,16 @@ import {
   type WorkbookAnalysis,
   type WriteSummary,
 } from '../core';
+import { writeDocxChangesAsync, writeWorkbookChangesAsync } from '../workers/ooxmlClient';
 import { fmt, type Translations } from '../i18n';
 import { saveBatchOutputs, saveTextFile } from '../platform/bridge';
+import { loadPreferences, savePreferences } from '../platform/preferences';
+import {
+  SortableTh,
+  nextSortState,
+  useTableVirtualizer,
+  type SortState,
+} from './shared/VirtualTableSupport';
 
 export interface BatchWorkbookItem {
   id: string;
@@ -65,15 +69,55 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
   onUpdateItems,
   onToast,
 }) => {
-  const [rule, setRule] = useState<CleanupRule>(DEFAULT_CLEANUP_RULE);
-  const [docRule, setDocRule] = useState<DocxCleanupRule>(DEFAULT_DOCX_CLEANUP_RULE);
+  const [rule, setRule] = useState<CleanupRule>(() => loadPreferences().sheetCleanRule);
+  const [docRule, setDocRule] = useState<DocxCleanupRule>(() => loadPreferences().docCleanRule);
+
+  const updateSheetRule = (patch: Partial<CleanupRule>) => {
+    setRule((prev) => {
+      const next = { ...prev, ...patch };
+      savePreferences({ sheetCleanRule: next });
+      return next;
+    });
+  };
+
+  const updateDocRule = (patch: Partial<DocxCleanupRule>) => {
+    setDocRule((prev) => {
+      const next = { ...prev, ...patch };
+      savePreferences({ docCleanRule: next });
+      return next;
+    });
+  };
+
+  const handleExportReport = async (
+    content: string,
+    fileName: string,
+    filterName: string,
+    ext: string,
+  ) => {
+    try {
+      const saved = await saveTextFile(content, fileName, filterName, ext);
+      if (saved) {
+        onToast(fmt(t.exportSavedToast, { file: saved }), 'success');
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
   const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<{
+    completed: number;
+    total: number;
+    currentFile: string;
+  } | null>(null);
 
   const hasDocs = items.some((i) => i.kind === 'document');
   const hasSheets = items.some((i) => i.kind === 'spreadsheet');
 
+  const [sort, setSort] = useState<SortState<'file' | 'health' | 'total' | 'clean' | 'status'> | null>(null);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+
   const enriched = useMemo(() => {
-    return items.map((item) => {
+    const base = items.map((item) => {
       if (item.kind === 'document') {
         const toRemove = item.docAnalysis
           ? selectBookmarksForCleanup(item.docAnalysis.bookmarks, docRule)
@@ -83,7 +127,47 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
       const toRemove = item.analysis ? selectNamesForCleanup(item.analysis.names, rule) : [];
       return { item, toRemoveCount: toRemove.length };
     });
-  }, [items, rule, docRule]);
+    if (!sort) return base;
+    const dir = sort.dir === 'asc' ? 1 : -1;
+    return [...base].sort((a, b) => {
+      switch (sort.key) {
+        case 'file':
+          return a.item.fileName.localeCompare(b.item.fileName) * dir;
+        case 'health': {
+          const ha =
+            a.item.kind === 'document'
+              ? (a.item.docAnalysis?.healthScore ?? -1)
+              : (a.item.analysis?.healthScore ?? -1);
+          const hb =
+            b.item.kind === 'document'
+              ? (b.item.docAnalysis?.healthScore ?? -1)
+              : (b.item.analysis?.healthScore ?? -1);
+          return (ha - hb) * dir;
+        }
+        case 'total': {
+          const ta =
+            a.item.kind === 'document'
+              ? (a.item.docAnalysis?.summary.total ?? -1)
+              : (a.item.analysis?.summary.total ?? -1);
+          const tb =
+            b.item.kind === 'document'
+              ? (b.item.docAnalysis?.summary.total ?? -1)
+              : (b.item.analysis?.summary.total ?? -1);
+          return (ta - tb) * dir;
+        }
+        case 'clean':
+          return (a.toRemoveCount - b.toRemoveCount) * dir;
+        case 'status':
+          return a.item.status.localeCompare(b.item.status) * dir;
+      }
+    });
+  }, [items, rule, docRule, sort]);
+
+  const { virtualItems, paddingTop, paddingBottom } = useTableVirtualizer(
+    enriched.length,
+    tableScrollRef,
+    52,
+  );
 
   const totalToCleanFiles = useMemo(
     () =>
@@ -118,6 +202,7 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
   const handleRunBatchClean = async () => {
     if (items.length === 0) return;
     setRunning(true);
+    setProgress({ completed: 0, total: items.length, currentFile: items[0].fileName });
     try {
       const outputs: Array<{ fileName: string; bytes: Uint8Array }> = [];
       let cleanedCount = 0;
@@ -125,7 +210,10 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
       let errorCount = 0;
 
       const nextItems: BatchWorkbookItem[] = [];
-      for (const item of items) {
+      for (let idx = 0; idx < items.length; idx++) {
+        const item = items[idx];
+        setProgress({ completed: idx, total: items.length, currentFile: item.fileName });
+
         if (item.error || (item.kind === 'spreadsheet' ? !item.analysis : !item.docAnalysis)) {
           errorCount++;
           nextItems.push({ ...item, status: 'error' });
@@ -144,7 +232,7 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
             const keptDrafts = bookmarkEntriesToDrafts(
               item.docAnalysis.bookmarks.filter((b) => !removeIds.has(b.id)),
             );
-            const result = writeDocxChanges(item.bytes, { drafts: keptDrafts });
+            const result = await writeDocxChangesAsync(item.bytes, { drafts: keptDrafts });
             outputs.push({
               fileName: buildCleanedFileName(item.fileName),
               bytes: result.bytes,
@@ -195,7 +283,7 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
         try {
           const removeIds = new Set(toRemove.map((n) => n.id));
           const keptDrafts = entriesToDrafts(analysis.names.filter((n) => !removeIds.has(n.id)));
-          const result = writeWorkbookChanges(item.bytes, {
+          const result = await writeWorkbookChangesAsync(item.bytes, {
             drafts: keptDrafts,
             removeOrphanExternalLinks: rule.removeOrphanExternalLinks,
           });
@@ -219,7 +307,7 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
         }
       }
 
-      onUpdateItems(() => nextItems);
+      setProgress({ completed: items.length, total: items.length, currentFile: '' });
 
       if (outputs.length > 0) {
         const reportMd = buildBatchReportMarkdown(
@@ -237,8 +325,14 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
           fileName: 'cleanup-report.md',
           bytes: new TextEncoder().encode(reportMd),
         });
-        await saveBatchOutputs(outputs);
+        const savedTarget = await saveBatchOutputs(outputs);
+        // If user cancelled the output folder picker, do NOT falsely mark files as cleaned or toast success!
+        if (!savedTarget) {
+          return;
+        }
       }
+
+      onUpdateItems(() => nextItems);
 
       onToast(
         fmt(t.batchDoneToast, {
@@ -250,6 +344,7 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
       );
     } finally {
       setRunning(false);
+      setProgress(null);
     }
   };
 
@@ -292,7 +387,7 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  saveTextFile(
+                  void handleExportReport(
                     buildBatchReportMarkdown(reportItems),
                     'batch-cleanup-report.md',
                     'Markdown',
@@ -307,7 +402,7 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  saveTextFile(
+                  void handleExportReport(
                     buildBatchReportCsv(reportItems),
                     'batch-cleanup-report.csv',
                     'CSV',
@@ -323,7 +418,7 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
           )}
         </div>
 
-        <div className="flex-1 overflow-auto">
+        <div ref={tableScrollRef} className="flex-1 overflow-auto">
           {items.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center p-10 text-center">
               <div className="h-14 w-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center mb-4">
@@ -352,19 +447,58 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
             </div>
           ) : (
             <table className="w-full text-left border-collapse">
-              <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
+              <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
                 <tr>
-                  <th className="px-4 py-2.5">{t.batchColFile}</th>
-                  <th className="px-3 py-2.5 w-20 text-center">{t.batchColHealth}</th>
-                  <th className="px-3 py-2.5 w-20 text-right">{t.batchColNames}</th>
+                  <SortableTh
+                    label={t.batchColFile}
+                    sortKey="file"
+                    sort={sort}
+                    onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableTh
+                    label={t.batchColHealth}
+                    sortKey="health"
+                    sort={sort}
+                    onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                    align="center"
+                    className="px-3 py-2.5 w-20 text-center"
+                  />
+                  <SortableTh
+                    label={t.batchColNames}
+                    sortKey="total"
+                    sort={sort}
+                    onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                    align="right"
+                    className="px-3 py-2.5 w-20 text-right"
+                  />
                   <th className="px-3 py-2.5">{t.batchColIssues}</th>
-                  <th className="px-3 py-2.5 w-20 text-right">{t.batchColToClean}</th>
-                  <th className="px-3 py-2.5 w-24">{t.batchColStatus}</th>
+                  <SortableTh
+                    label={t.batchColToClean}
+                    sortKey="clean"
+                    sort={sort}
+                    onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                    align="right"
+                    className="px-3 py-2.5 w-20 text-right"
+                  />
+                  <SortableTh
+                    label={t.batchColStatus}
+                    sortKey="status"
+                    sort={sort}
+                    onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
+                    className="px-3 py-2.5 w-24"
+                  />
                   <th className="px-3 py-2.5 w-24 text-right">{t.colActions}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {enriched.map(({ item, toRemoveCount }) => {
+                {paddingTop > 0 && (
+                  <tr aria-hidden="true">
+                    <td colSpan={7} style={{ height: paddingTop, padding: 0, border: 0 }} />
+                  </tr>
+                )}
+                {virtualItems.map((vItem) => {
+                  const { item, toRemoveCount } = enriched[vItem.index];
                   const health =
                     item.kind === 'document'
                       ? item.docAnalysis?.healthScore
@@ -529,6 +663,11 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                     </tr>
                   );
                 })}
+                {paddingBottom > 0 && (
+                  <tr aria-hidden="true">
+                    <td colSpan={7} style={{ height: paddingBottom, padding: 0, border: 0 }} />
+                  </tr>
+                )}
               </tbody>
             </table>
           )}
@@ -558,7 +697,7 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                     <input
                       type="checkbox"
                       checked={rule[key]}
-                      onChange={(e) => setRule((r) => ({ ...r, [key]: e.target.checked }))}
+                      onChange={(e) => updateSheetRule({ [key]: e.target.checked })}
                       className="h-4 w-4 mt-0.5 rounded border-slate-300 text-emerald-600"
                     />
                     <span className="text-slate-700 leading-snug">{label}</span>
@@ -577,7 +716,7 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                     <input
                       type="checkbox"
                       checked={rule[key]}
-                      onChange={(e) => setRule((r) => ({ ...r, [key]: e.target.checked }))}
+                      onChange={(e) => updateSheetRule({ [key]: e.target.checked })}
                       className="h-4 w-4 mt-0.5 rounded border-slate-300 text-emerald-600"
                     />
                     <span className="text-slate-700 leading-snug">{label}</span>
@@ -605,7 +744,7 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                     <input
                       type="checkbox"
                       checked={docRule[key]}
-                      onChange={(e) => setDocRule((r) => ({ ...r, [key]: e.target.checked }))}
+                      onChange={(e) => updateDocRule({ [key]: e.target.checked })}
                       className="h-4 w-4 mt-0.5 rounded border-slate-300 text-blue-600"
                     />
                     <span className="text-slate-700 leading-snug">{label}</span>
@@ -616,6 +755,34 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
           )}
         </div>
 
+        {progress && (
+          <div className="rounded-xl bg-white border border-emerald-200 p-3 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] font-medium text-emerald-800">
+              <span>
+                {progress.completed} / {progress.total}
+              </span>
+              <span>
+                {progress.total > 0
+                  ? `${Math.round((progress.completed / progress.total) * 100)}%`
+                  : '0%'}
+              </span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-emerald-100 overflow-hidden">
+              <div
+                className="h-full bg-emerald-600 transition-all duration-150"
+                style={{
+                  width: `${progress.total > 0 ? Math.round((progress.completed / progress.total) * 100) : 0}%`,
+                }}
+              />
+            </div>
+            {progress.currentFile && (
+              <div className="text-[11px] text-slate-500 truncate" title={progress.currentFile}>
+                {progress.currentFile}
+              </div>
+            )}
+          </div>
+        )}
+
         <button
           type="button"
           disabled={items.length === 0 || running}
@@ -623,7 +790,9 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
           className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <Play className="h-3.5 w-3.5" />
-          {t.batchRunClean} ({totalToCleanFiles})
+          {running && progress
+            ? `${progress.completed}/${progress.total}...`
+            : `${t.batchRunClean} (${totalToCleanFiles})`}
         </button>
       </aside>
     </div>

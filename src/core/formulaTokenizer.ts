@@ -111,10 +111,15 @@ export function tokenizeExcelFormula(formula: string): FormulaToken[] {
     }
 
     // 5. Bracket block [...] (external workbook index [1] or structured table ref [@Col] / [[#Headers],[Col]])
+    // Inside structured refs, Excel escapes special characters with a leading single quote (e.g. '[ ']).
     if (ch === '[') {
       const start = i;
       let depth = 0;
       while (i < len) {
+        if (formula[i] === "'" && i + 1 < len) {
+          i += 2;
+          continue;
+        }
         if (formula[i] === '[') depth++;
         else if (formula[i] === ']') {
           depth--;
@@ -195,11 +200,14 @@ export function extractErrorTokens(formula: string): string[] {
  * - Numeric external link indices like [1]Sheet1!A1 or '[1]Sheet 1'!A1
  * - Direct file references like [Budget.xlsx]Sheet1!A1 or 'C:\path\[Budget.xlsx]Sheet1'!A1
  */
-export function extractExternalRefs(formula: string): {
+export function extractExternalRefs(
+  formula: string,
+  prebuiltTokens?: FormulaToken[],
+): {
   indices: number[];
   rawRefs: string[];
 } {
-  const tokens = tokenizeExcelFormula(formula);
+  const tokens = prebuiltTokens ?? tokenizeExcelFormula(formula);
   const indices = new Set<number>();
   const rawRefs = new Set<string>();
 
@@ -240,18 +248,36 @@ export function extractExternalRefs(formula: string): {
   };
 }
 
-function findPrevNonWs(tokens: FormulaToken[], idx: number): FormulaToken | undefined {
+function findPrevNonWsIdx(tokens: FormulaToken[], idx: number): number {
   for (let i = idx - 1; i >= 0; i--) {
-    if (tokens[i].type !== 'whitespace') return tokens[i];
+    if (tokens[i].type !== 'whitespace') return i;
   }
-  return undefined;
+  return -1;
 }
 
-function findNextNonWs(tokens: FormulaToken[], idx: number): FormulaToken | undefined {
+function findNextNonWsIdx(tokens: FormulaToken[], idx: number): number {
   for (let i = idx + 1; i < tokens.length; i++) {
-    if (tokens[i].type !== 'whitespace') return tokens[i];
+    if (tokens[i].type !== 'whitespace') return i;
   }
-  return undefined;
+  return -1;
+}
+
+function findPrevNonWs(tokens: FormulaToken[], idx: number): FormulaToken | undefined {
+  const found = findPrevNonWsIdx(tokens, idx);
+  return found >= 0 ? tokens[found] : undefined;
+}
+
+export function buildTargetsByLowerName(
+  targets: ResolvableNameTarget[],
+): Map<string, ResolvableNameTarget[]> {
+  const byLowerName = new Map<string, ResolvableNameTarget[]>();
+  for (const t of targets) {
+    const key = t.name.toLowerCase();
+    const list = byLowerName.get(key);
+    if (list) list.push(t);
+    else byLowerName.set(key, [t]);
+  }
+  return byLowerName;
 }
 
 export interface ResolvableNameTarget {
@@ -302,19 +328,13 @@ export function findDefinedNamesInFormula(
   targets: ResolvableNameTarget[],
   sheetNameToIndex: Map<string, number>,
   currentSheetIndex: number | null,
+  prebuiltByLowerName?: Map<string, ResolvableNameTarget[]>,
+  prebuiltTokens?: FormulaToken[],
 ): FormulaNameHit[] {
   if (!formula || targets.length === 0) return [];
 
-  // Index targets by lowercase name
-  const byLowerName = new Map<string, ResolvableNameTarget[]>();
-  for (const t of targets) {
-    const key = t.name.toLowerCase();
-    const list = byLowerName.get(key);
-    if (list) list.push(t);
-    else byLowerName.set(key, [t]);
-  }
-
-  const tokens = tokenizeExcelFormula(formula);
+  const byLowerName = prebuiltByLowerName ?? buildTargetsByLowerName(targets);
+  const tokens = prebuiltTokens ?? tokenizeExcelFormula(formula);
   const hits: FormulaNameHit[] = [];
 
   for (let i = 0; i < tokens.length; i++) {
@@ -325,9 +345,22 @@ export function findDefinedNamesInFormula(
     if (tok.value.includes('$')) continue;
 
     // Skip sheet name prefixes before '!' (e.g. Sheet1 in Sheet1!A1)
-    const next = findNextNonWs(tokens, i);
+    // and first sheet in a 3D sheet range (e.g. Sheet1 in Sheet1:Sheet3!A1)
+    const nextIdx = findNextNonWsIdx(tokens, i);
+    const next = nextIdx >= 0 ? tokens[nextIdx] : undefined;
     if (next && next.type === 'operator' && next.value === '!') {
       continue;
+    }
+    if (next && next.type === 'operator' && next.value === ':') {
+      const sheet2Idx = findNextNonWsIdx(tokens, nextIdx);
+      const sheet2 = sheet2Idx >= 0 ? tokens[sheet2Idx] : undefined;
+      if (sheet2 && (sheet2.type === 'identifier' || sheet2.type === 'quotedSheet')) {
+        const afterSheet2Idx = findNextNonWsIdx(tokens, sheet2Idx);
+        const afterSheet2 = afterSheet2Idx >= 0 ? tokens[afterSheet2Idx] : undefined;
+        if (afterSheet2 && afterSheet2.type === 'operator' && afterSheet2.value === '!') {
+          continue;
+        }
+      }
     }
 
     // Skip structured table name right before '[' (e.g. Table1[Col])
@@ -351,14 +384,14 @@ export function findDefinedNamesInFormula(
     if (isCellReferenceLike(lookupName)) continue;
 
     // Check if preceded by '!' (qualified reference like Sheet2!TaxRate or [1]Sheet1!TaxRate)
-    const prev = findPrevNonWs(tokens, i);
+    const prevIdx = findPrevNonWsIdx(tokens, i);
+    const prev = prevIdx >= 0 ? tokens[prevIdx] : undefined;
     if (prev && prev.type === 'operator' && prev.value === '!') {
-      const prevIdx = tokens.indexOf(prev);
-      const qualTok = findPrevNonWs(tokens, prevIdx);
-      if (!qualTok) continue;
+      const qualIdx = findPrevNonWsIdx(tokens, prevIdx);
+      if (qualIdx < 0) continue;
+      const qualTok = tokens[qualIdx];
 
       // Check if there is a bracket token right before an unquoted sheet name: [1]Sheet1!Name
-      const qualIdx = tokens.indexOf(qualTok);
       const beforeQual = findPrevNonWs(tokens, qualIdx);
       if (beforeQual && beforeQual.type === 'bracket') {
         // External workbook reference — do not treat as local defined name
@@ -453,6 +486,26 @@ export function formatInlineExpression(refersTo: string): string {
         hasTopLevelOperator = true;
         break;
       }
+    } else if (tok.type === 'whitespace' && parenDepth === 0) {
+      // Excel range intersection operator: space between two range expressions (e.g. A1:C5 B2:D6)
+      const prev = findPrevNonWs(tokens, i);
+      const nextIdx = findNextNonWsIdx(tokens, i);
+      const next = nextIdx >= 0 ? tokens[nextIdx] : undefined;
+      const prevEndsExpr =
+        prev !== undefined &&
+        (prev.type === 'identifier' ||
+          prev.type === 'bracket' ||
+          (prev.type === 'operator' && (prev.value === ')' || prev.value === '%')));
+      const nextStartsExpr =
+        next !== undefined &&
+        (next.type === 'identifier' ||
+          next.type === 'quotedSheet' ||
+          next.type === 'bracket' ||
+          (next.type === 'operator' && next.value === '('));
+      if (prevEndsExpr && nextStartsExpr) {
+        hasTopLevelOperator = true;
+        break;
+      }
     }
   }
 
@@ -481,15 +534,24 @@ export function rewriteFormulaDefinedNames(
   sheetNameToIndex: Map<string, number>,
   currentSheetIndex: number | null,
   sheetIndexToName?: Map<number, string>,
+  skipTargetId?: string,
+  prebuiltByLowerName?: Map<string, ResolvableNameTarget[]>,
 ): { formula: string; count: number } {
   if (!formula || renameById.size === 0) {
     return { formula, count: 0 };
   }
 
-  const hits = findDefinedNamesInFormula(formula, targets, sheetNameToIndex, currentSheetIndex);
+  const hits = findDefinedNamesInFormula(
+    formula,
+    targets,
+    sheetNameToIndex,
+    currentSheetIndex,
+    prebuiltByLowerName,
+  );
   const replacements: TextReplacement[] = [];
 
   for (const hit of hits) {
+    if (skipTargetId && hit.targetId === skipTargetId) continue;
     const rawSpec = renameById.get(hit.targetId);
     if (!rawSpec) continue;
     const spec: NameRewriteSpec =

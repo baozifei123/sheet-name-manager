@@ -20,11 +20,15 @@ export function decodeXmlEntities(text: string): string {
       default:
         if (entity.startsWith('#x') || entity.startsWith('#X')) {
           const code = Number.parseInt(entity.slice(2), 16);
-          return Number.isNaN(code) ? `&${entity};` : String.fromCodePoint(code);
+          return Number.isNaN(code) || code < 0 || code > 0x10ffff
+            ? `&${entity};`
+            : String.fromCodePoint(code);
         }
         if (entity.startsWith('#')) {
           const code = Number.parseInt(entity.slice(1), 10);
-          return Number.isNaN(code) ? `&${entity};` : String.fromCodePoint(code);
+          return Number.isNaN(code) || code < 0 || code > 0x10ffff
+            ? `&${entity};`
+            : String.fromCodePoint(code);
         }
         return `&${entity};`;
     }
@@ -92,9 +96,10 @@ export function findElementsByLocalName(
 ): XmlElementMatch[] {
   const results: XmlElementMatch[] = [];
   const escaped = localName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // Match comments, CDATA, or an opening tag whose local name matches
+  // Match comments, CDATA, or an opening tag whose local name matches.
+  // Quoted attribute values may legally contain '>' or '/', so match them explicitly.
   const tokenRegex = new RegExp(
-    `<!--([\\s\\S]*?)-->|<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>|<((?:[A-Za-z_][\\w.-]*:)?${escaped})(?=[\\s/>])([^>]*?)(\\/?)>`,
+    `<!--([\\s\\S]*?)-->|<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>|<((?:[A-Za-z_][\\w.-]*:)?${escaped})(?=[\\s/>])((?:[^>"']|"[^"]*"|'[^']*')*?)(\\/?)>`,
     'g',
   );
 
@@ -165,7 +170,17 @@ export interface TextReplacement {
  */
 export function applyTextReplacements(source: string, replacements: TextReplacement[]): string {
   if (replacements.length === 0) return source;
-  const sorted = [...replacements].sort((a, b) => b.start - a.start);
+  const sorted = [...replacements].sort((a, b) => b.start - a.start || b.end - a.end);
+  let prevStart = source.length;
+  for (const r of sorted) {
+    if (r.start < 0 || r.end < r.start || r.end > source.length) {
+      throw new Error(`Invalid text replacement span [${r.start}, ${r.end}] for length ${source.length}`);
+    }
+    if (r.end > prevStart) {
+      throw new Error(`Overlapping text replacement span [${r.start}, ${r.end}] overlaps previous start ${prevStart}`);
+    }
+    prevStart = r.start;
+  }
   let out = source;
   for (const r of sorted) {
     out = out.slice(0, r.start) + r.replacement + out.slice(r.end);
