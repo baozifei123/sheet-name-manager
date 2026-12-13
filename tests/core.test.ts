@@ -9,6 +9,7 @@ import {
   buildBatchReportCsv,
   buildBatchReportMarkdown,
   buildCleanedFileName,
+  countA1RangeCells,
   decodeUtf8,
   decodeXmlEntities,
   entriesToDrafts,
@@ -16,6 +17,7 @@ import {
   exportNamesToJson,
   findDefinedNamesInFormula,
   findElementsByLocalName,
+  findIndirectNameRefsInFormula,
   formatExcelSheetPrefix,
   formatInlineExpression,
   isBuiltInName,
@@ -662,6 +664,13 @@ describe('v2.2 Batch 1: Golden Parity & Core OOXML Hardening', () => {
         expectedFormula: string;
         expectedCount: number;
       }>;
+      indirectCases: Array<{
+        label: string;
+        formula: string;
+        candidates: string[];
+        currentSheet: string;
+        expectedNames: string[];
+      }>;
     };
 
     for (const c of fixture.sheetPrefixCases) {
@@ -733,6 +742,20 @@ describe('v2.2 Batch 1: Golden Parity & Core OOXML Hardening', () => {
       );
       expect(res.formula, c.label).toBe(c.expectedFormula);
       expect(res.count, c.label).toBe(c.expectedCount);
+    }
+
+    for (const c of fixture.indirectCases) {
+      const sheetMap = new Map<string, number>([[c.currentSheet.toLowerCase(), 0]]);
+      const targets = c.candidates.map((name, idx) => ({
+        id: `n_${idx}`,
+        name,
+        localSheetId: null,
+      }));
+      const hits = findIndirectNameRefsInFormula(c.formula, targets, sheetMap, 0);
+      const matchedNames = hits
+        .map((h) => targets.find((t) => t.id === h.targetId)!.name)
+        .sort();
+      expect(matchedNames, c.label).toEqual([...c.expectedNames].sort());
     }
   });
 
@@ -939,5 +962,81 @@ describe('v2.2 Batch 1: Golden Parity & Core OOXML Hardening', () => {
     const outFiles = unzipSync(written.bytes);
     expect(outFiles['xl/media/image1.png']).toEqual(fakePng);
     expect(decodeUtf8(outFiles['xl/worksheets/sheet1.xml'])).toContain('Metric_0_Renamed*2');
+  });
+});
+
+describe('v2.3 Batch 1: Financial Safety Base (INDIRECT, Shared Formulas, LET/LAMBDA)', () => {
+  it('computes real cell counts for shared/array A1 ranges accurately', () => {
+    expect(countA1RangeCells('D2:D5000')).toBe(4999);
+    expect(countA1RangeCells('A1:C10')).toBe(30);
+    expect(countA1RangeCells('AA1:AB2')).toBe(4);
+    expect(countA1RangeCells('B5')).toBe(1);
+    expect(countA1RangeCells('A1:A5 C1:C5')).toBe(10);
+  });
+
+  it('detects INDIRECT dynamic refs, protects them in Smart Clean, and expands shared formula affectedCellCount', () => {
+    const wbXml = `<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="利润表" sheetId="1" r:id="rId1"/></sheets>
+  <definedNames>
+    <definedName name="Rev_2025">'利润表'!$B$2:$B$10</definedName>
+    <definedName name="Rev_2026">'利润表'!$C$2:$C$10</definedName>
+    <definedName name="SharedMetric">'利润表'!$D$1</definedName>
+    <definedName name="TaxRate">0.25</definedName>
+    <definedName name="TrulyUnused">123</definedName>
+  </definedNames>
+</workbook>`;
+    const wbRels = `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`;
+    const sheet1Xml = `<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1"><f>SUM(INDIRECT("Rev_" &amp; $E$1))</f></c>
+      <c r="D2"><f t="shared" ref="D2:D5000" si="0">SharedMetric*2</f></c>
+      <c r="F1"><f>LET(TaxRate, 0.1, A1 * TaxRate)</f></c>
+    </row>
+  </sheetData>
+</worksheet>`;
+
+    const bytes = zipSync({
+      'xl/workbook.xml': enc.encode(wbXml),
+      'xl/_rels/workbook.xml.rels': enc.encode(wbRels),
+      'xl/worksheets/sheet1.xml': enc.encode(sheet1Xml),
+    });
+
+    const analysis = analyzeWorkbook(bytes, 'audit-safety.xlsx');
+    const byName = (name: string) => analysis.names.find((n) => n.name === name)!;
+
+    // INDIRECT prefix concat detects Rev_2025 & Rev_2026 as dynamicRef (not unused!)
+    expect(byName('Rev_2025').categories).toContain('dynamicRef');
+    expect(byName('Rev_2025').categories).not.toContain('unused');
+    expect(byName('Rev_2025').references[0].sourceType).toBe('indirect');
+    expect(byName('Rev_2025').references[0].rewritable).toBe(false);
+    expect(byName('Rev_2026').categories).toContain('dynamicRef');
+    expect(analysis.summary.dynamicRef).toBe(2);
+
+    // Shared formula exposes real affected cell count (4,999 cells, not 1!)
+    const sharedRef = byName('SharedMetric').references[0];
+    expect(sharedRef.sharedRange).toBe('D2:D5000');
+    expect(sharedRef.affectedCellCount).toBe(4999);
+
+    // LET(TaxRate, ...) locally shadows TaxRate so outer TaxRate is NOT falsely counted as referenced
+    expect(byName('TaxRate').references).toHaveLength(0);
+    expect(byName('TaxRate').categories).toContain('unused');
+
+    // Cleanup rule protects dynamicRef names even when removeUnused=true & protectReferenced=false
+    const toRemoveProtected = selectNamesForCleanup(analysis.names, {
+      ...DEFAULT_CLEANUP_RULE,
+      removeUnused: true,
+      protectReferenced: false,
+      protectDynamicRefs: true,
+    }).map((n) => n.name);
+    expect(toRemoveProtected).toContain('TrulyUnused');
+    expect(toRemoveProtected).toContain('TaxRate');
+    expect(toRemoveProtected).not.toContain('Rev_2025');
+    expect(toRemoveProtected).not.toContain('Rev_2026');
   });
 });

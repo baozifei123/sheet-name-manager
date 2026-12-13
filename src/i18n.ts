@@ -310,6 +310,14 @@ export interface Translations {
   updateOpenReleaseBtn: string;
   updateOfflineDisabledHint: string;
   updateCheckFailed: string;
+  // v2.3 Batch 1 financial safety base
+  filterDynamicRef: string;
+  sourceIndirect: string;
+  indirectRefHint: string;
+  ruleProtectDynamicRefs: string;
+  sharedCellsBadge: string;
+  dangerDeleteSharedCells: string;
+  dangerDeleteDynamicRef: string;
 }
 
 const zh: Translations = {
@@ -620,6 +628,13 @@ const zh: Translations = {
   updateOpenReleaseBtn: '前往发布页',
   updateOfflineDisabledHint: '纯离线模式已开启：应用零网络外联请求。',
   updateCheckFailed: '无法连接 GitHub（不影响本地离线使用）',
+  filterDynamicRef: '疑似动态引用',
+  sourceIndirect: 'INDIRECT 动态引用',
+  indirectRefHint: '检测到 INDIRECT 字符串命中或前缀拼接：删除/改名不会自动改写字符串内部文本，请谨慎核对',
+  ruleProtectDynamicRefs: '保护疑似被 INDIRECT 动态引用的名称',
+  sharedCellsBadge: '共享公式 · 覆盖 {n} 单元格',
+  dangerDeleteSharedCells: '上述引用包含共享/数组公式，实际将波及 {cells} 个单元格。',
+  dangerDeleteDynamicRef: '包含 {n} 个疑似被 INDIRECT 动态引用的名称，删除会导致动态公式报 #REF! 错误。',
 };
 
 const en: Translations = {
@@ -930,6 +945,13 @@ const en: Translations = {
   updateOpenReleaseBtn: 'Open Releases',
   updateOfflineDisabledHint: 'Pure Offline Mode is enabled: zero outbound network requests.',
   updateCheckFailed: 'Could not reach GitHub (offline features unaffected)',
+  filterDynamicRef: 'Dynamic Ref',
+  sourceIndirect: 'INDIRECT Dynamic Ref',
+  indirectRefHint: 'Matched inside INDIRECT(...) string/concat: renaming or deleting cannot auto-rewrite string literals; verify manually.',
+  ruleProtectDynamicRefs: 'Protect names referenced dynamically via INDIRECT(...)',
+  sharedCellsBadge: 'Shared · {n} cells',
+  dangerDeleteSharedCells: 'Includes shared/array formulas spanning {cells} actual cells.',
+  dangerDeleteDynamicRef: 'Includes {n} name(s) potentially referenced dynamically by INDIRECT(...); deleting may break formulas with #REF!.',
 };
 
 export const dictionaries: Record<Locale, Translations> = { zh, en };

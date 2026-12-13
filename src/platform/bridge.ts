@@ -40,7 +40,7 @@ export interface LiveWorkbookSnapshot {
 }
 
 export interface LiveReferenceItem {
-  sourceType: 'cell' | 'definedName' | 'dataValidation';
+  sourceType: 'cell' | 'definedName' | 'dataValidation' | 'indirect';
   sheetName: string | null;
   location: string;
   formula: string;

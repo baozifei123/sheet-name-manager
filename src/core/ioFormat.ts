@@ -17,6 +17,7 @@ export function selectNamesForCleanup(
   return names.filter((n) => {
     if (rule.protectBuiltIn && n.isBuiltIn) return false;
     if (rule.protectReferenced && n.references.length > 0) return false;
+    if (rule.protectDynamicRefs && n.categories.includes('dynamicRef')) return false;
 
     const hitError = rule.removeErrors && n.categories.includes('error');
     const hitExternal = rule.removeExternal && n.categories.includes('external');

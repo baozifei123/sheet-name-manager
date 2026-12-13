@@ -205,11 +205,13 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
         .filter((s) => s.id !== draft.id)
         .map((s) => s.scopeName);
 
+      const hasDynamicRef = references.some((r) => r.sourceType === 'indirect');
       const categories: DiagnosticCategory[] = [];
       if (builtIn) categories.push('builtin');
       if (errorTokens.length > 0) categories.push('error');
       if (extInfo.rawRefs.length > 0) categories.push('external');
       if (draft.hidden) categories.push('hidden');
+      if (hasDynamicRef) categories.push('dynamicRef');
       if (!builtIn && references.length === 0) categories.push('unused');
       if (!builtIn && conflictScopes.length > 0) categories.push('conflict');
 
@@ -244,6 +246,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
       error: 0,
       external: 0,
       hidden: 0,
+      dynamicRef: 0,
       unused: 0,
       conflict: 0,
       builtin: 0,
@@ -654,6 +657,16 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
             {t.filterBuiltin}
           </span>
         );
+      case 'dynamicRef':
+        return (
+          <span
+            key={cat}
+            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-100 text-amber-900 border border-amber-300/60"
+          >
+            <AlertTriangle className="h-2.5 w-2.5" />
+            {t.filterDynamicRef}
+          </span>
+        );
     }
   };
 
@@ -679,15 +692,30 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
         return t.sourceControl;
       case 'queryTable':
         return t.sourceQueryTable;
+      case 'indirect':
+        return t.sourceIndirect;
     }
   };
 
   const pendingDeleteStats = useMemo(() => {
-    if (!pendingDeleteIds) return { builtInCount: 0, referencedCount: 0 };
+    if (!pendingDeleteIds) {
+      return { builtInCount: 0, referencedCount: 0, dynamicRefCount: 0, affectedCells: 0 };
+    }
     const rows = mergedRows.filter((r) => pendingDeleteIds.includes(r.draft.id));
+    let affectedCells = 0;
+    let hasShared = false;
+    for (const r of rows) {
+      for (const ref of r.references) {
+        const c = ref.affectedCellCount ?? 1;
+        affectedCells += c;
+        if (c > 1) hasShared = true;
+      }
+    }
     return {
       builtInCount: rows.filter((r) => r.isBuiltIn).length,
       referencedCount: rows.filter((r) => r.references.length > 0).length,
+      dynamicRefCount: rows.filter((r) => r.categories.includes('dynamicRef')).length,
+      affectedCells: hasShared ? affectedCells : 0,
     };
   }, [pendingDeleteIds, mergedRows]);
 
@@ -696,6 +724,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
     { key: 'error', label: t.filterError, dotColor: 'bg-rose-500' },
     { key: 'external', label: t.filterExternal, dotColor: 'bg-orange-500' },
     { key: 'hidden', label: t.filterHidden, dotColor: 'bg-purple-500' },
+    { key: 'dynamicRef', label: t.filterDynamicRef, dotColor: 'bg-amber-600' },
     { key: 'unused', label: t.filterUnused, dotColor: 'bg-slate-400' },
     { key: 'conflict', label: t.filterConflict, dotColor: 'bg-amber-500' },
     { key: 'builtin', label: t.filterBuiltin, dotColor: 'bg-sky-500' },
@@ -1472,7 +1501,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                               </span>
                               <span
                                 className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                                  ref.sourceType === 'pivotTable'
+                                  ref.sourceType === 'pivotTable' || ref.sourceType === 'indirect'
                                     ? 'bg-amber-100 text-amber-800'
                                     : ref.sourceType === 'chart'
                                       ? 'bg-sky-100 text-sky-700'
@@ -1482,7 +1511,14 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                                 {getSourceLabel(ref.sourceType)}
                               </span>
                             </div>
-                            <div className="font-mono text-[11px] text-slate-700 bg-slate-50 rounded px-2 py-1 break-all">
+                            {ref.sharedRange && (ref.affectedCellCount ?? 1) > 1 && (
+                              <div className="inline-flex items-center gap-1 rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 text-[10px] font-medium text-indigo-800">
+                                {fmt(t.sharedCellsBadge, {
+                                  n: (ref.affectedCellCount ?? 1).toLocaleString(),
+                                })}
+                              </div>
+                            )}
+                            <div className="font-mono text-[11px] text-slate-700 bg-slate-50 rounded px-2 py-1 break-all select-text">
                               <span>{before}</span>
                               <mark className="bg-amber-200 text-slate-950 rounded px-0.5 font-semibold">
                                 {hit}
@@ -1495,7 +1531,9 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                                 <span>
                                   {ref.sourceType === 'pivotTable'
                                     ? t.pivotReadonlyHint
-                                    : t.nonRewritableHint}
+                                    : ref.sourceType === 'indirect'
+                                      ? t.indirectRefHint
+                                      : t.nonRewritableHint}
                                 </span>
                               </div>
                             )}
@@ -1579,9 +1617,21 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
               {fmt(t.dangerDeleteBuiltIn, { n: pendingDeleteStats.builtInCount })}
             </div>
           )}
+          {pendingDeleteStats.dynamicRefCount > 0 && (
+            <div className="rounded-lg bg-amber-50 border border-amber-300 p-3 text-amber-950">
+              {fmt(t.dangerDeleteDynamicRef, { n: pendingDeleteStats.dynamicRefCount })}
+            </div>
+          )}
           {pendingDeleteStats.referencedCount > 0 && (
             <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-amber-900 space-y-1.5">
               <div>{fmt(t.dangerDeleteReferenced, { n: pendingDeleteStats.referencedCount })}</div>
+              {pendingDeleteStats.affectedCells > 0 && (
+                <div className="text-[11px] font-medium text-indigo-900 bg-indigo-50 border border-indigo-200 rounded p-2">
+                  {fmt(t.dangerDeleteSharedCells, {
+                    cells: pendingDeleteStats.affectedCells.toLocaleString(),
+                  })}
+                </div>
+              )}
               {pendingDeleteStats.builtInCount === 0 && (
                 <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded p-2">
                   {t.inlineDeleteHint}

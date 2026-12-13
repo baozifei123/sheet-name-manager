@@ -4,7 +4,8 @@ export type DiagnosticCategory =
   | 'hidden'
   | 'unused'
   | 'conflict'
-  | 'builtin';
+  | 'builtin'
+  | 'dynamicRef';
 
 export type ReferenceSourceType =
   | 'cell'
@@ -16,7 +17,8 @@ export type ReferenceSourceType =
   | 'pivotTable'
   | 'sparkline'
   | 'control'
-  | 'queryTable';
+  | 'queryTable'
+  | 'indirect';
 
 export interface SheetInfo {
   /** 0-based index matching OOXML localSheetId */
@@ -50,10 +52,14 @@ export interface NameReference {
   formula: string;
   matchStart: number;
   matchEnd: number;
-  /** True for L1 + chart formulas; false for pivotTable data sources (highlight only) */
+  /** True for L1 + chart formulas; false for pivotTable/control/indirect data sources (highlight only) */
   rewritable: boolean;
   /** Target defined name id if sourceType === 'definedName' */
   sourceNameId?: string;
+  /** Shared/array formula range (e.g. D2:D5000) when the formula spans multiple cells */
+  sharedRange?: string;
+  /** Real number of cells covered by this reference (1 for normal formulas, N for shared/array) */
+  affectedCellCount?: number;
 }
 
 export interface UpstreamDependency {
@@ -94,6 +100,7 @@ export interface DiagnosticSummary {
   hidden: number;
   unused: number;
   conflict: number;
+  dynamicRef: number;
   healthy: number;
 }
 
@@ -134,6 +141,8 @@ export interface CleanupRule {
   protectBuiltIn: boolean;
   /** Protect names that still have active formula/chart/pivot references */
   protectReferenced: boolean;
+  /** Protect names potentially referenced dynamically via INDIRECT(...) */
+  protectDynamicRefs: boolean;
   /** Also remove orphaned xl/externalLinks/externalLink*.xml registrations */
   removeOrphanExternalLinks: boolean;
 }
@@ -145,6 +154,7 @@ export const DEFAULT_CLEANUP_RULE: CleanupRule = {
   removeUnused: false,
   protectBuiltIn: true,
   protectReferenced: true,
+  protectDynamicRefs: true,
   removeOrphanExternalLinks: true,
 };
 

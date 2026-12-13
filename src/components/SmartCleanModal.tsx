@@ -43,6 +43,7 @@ export const SmartCleanModal: React.FC<SmartCleanModalProps> = ({
     return items.filter((item) => {
       if (rule.protectBuiltIn && item.isBuiltIn) return false;
       if (rule.protectReferenced && item.referenceCount > 0) return false;
+      if (rule.protectDynamicRefs && item.categories.includes('dynamicRef')) return false;
       const hitError = rule.removeErrors && item.categories.includes('error');
       const hitExt = rule.removeExternal && item.categories.includes('external');
       const hitHidden = rule.removeHidden && item.categories.includes('hidden');
@@ -95,6 +96,7 @@ export const SmartCleanModal: React.FC<SmartCleanModalProps> = ({
                 [
                   ['protectBuiltIn', t.ruleProtectBuiltin],
                   ['protectReferenced', t.ruleProtectReferenced],
+                  ['protectDynamicRefs', t.ruleProtectDynamicRefs],
                 ] as const
               ).map(([key, label]) => (
                 <label key={key} className="flex items-start gap-2 cursor-pointer select-none">

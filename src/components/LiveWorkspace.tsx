@@ -64,7 +64,15 @@ interface LiveWorkspaceProps {
   onToast: (message: string, tone?: 'success' | 'info' | 'error') => void;
 }
 
-type LiveFilterKey = 'all' | 'error' | 'external' | 'hidden' | 'unused' | 'conflict' | 'builtin';
+type LiveFilterKey =
+  | 'all'
+  | 'error'
+  | 'external'
+  | 'hidden'
+  | 'dynamicRef'
+  | 'unused'
+  | 'conflict'
+  | 'builtin';
 
 interface EnrichedLiveRow {
   item: LiveNameItem;
@@ -203,11 +211,13 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
 
     return snapshot.names.map((item) => {
       const references = refsByName ? (refsByName[item.fullName] ?? []) : null;
+      const hasDynamicRef = references !== null && references.some((r) => r.sourceType === 'indirect');
       const categories: DiagnosticCategory[] = [];
       if (item.isBuiltIn) categories.push('builtin');
       if (extractErrorTokens(item.refersTo).length > 0) categories.push('error');
       if (extractExternalRefs(item.refersTo).rawRefs.length > 0) categories.push('external');
       if (item.hidden) categories.push('hidden');
+      if (hasDynamicRef) categories.push('dynamicRef');
       if (!item.isBuiltIn && references !== null && references.length === 0) {
         categories.push('unused');
       }
@@ -229,6 +239,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       error: 0,
       external: 0,
       hidden: 0,
+      dynamicRef: 0,
       unused: 0,
       conflict: 0,
       builtin: 0,
@@ -652,6 +663,15 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             {t.filterBuiltin}
           </span>
         );
+      case 'dynamicRef':
+        return (
+          <span
+            key={cat}
+            className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-100 text-amber-900 border border-amber-300/60"
+          >
+            {t.filterDynamicRef}
+          </span>
+        );
     }
   };
 
@@ -663,15 +683,18 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         return t.sourceDefinedName;
       case 'dataValidation':
         return t.sourceDataValidation;
+      case 'indirect':
+        return t.sourceIndirect;
     }
   };
 
   const pendingDeleteStats = useMemo(() => {
-    if (!pendingDeleteNames) return { builtInCount: 0, referencedCount: 0 };
+    if (!pendingDeleteNames) return { builtInCount: 0, referencedCount: 0, dynamicRefCount: 0 };
     const rows = enrichedRows.filter((r) => pendingDeleteNames.includes(r.item.fullName));
     return {
       builtInCount: rows.filter((r) => r.item.isBuiltIn).length,
       referencedCount: rows.filter((r) => (r.references?.length ?? 0) > 0).length,
+      dynamicRefCount: rows.filter((r) => r.categories.includes('dynamicRef')).length,
     };
   }, [pendingDeleteNames, enrichedRows]);
 
@@ -716,7 +739,10 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     { key: 'external', label: t.filterExternal, dotColor: 'bg-orange-500' },
     { key: 'hidden', label: t.filterHidden, dotColor: 'bg-purple-500' },
     ...(refsByName !== null
-      ? [{ key: 'unused' as const, label: t.filterUnused, dotColor: 'bg-slate-400' }]
+      ? [
+          { key: 'dynamicRef' as const, label: t.filterDynamicRef, dotColor: 'bg-amber-600' },
+          { key: 'unused' as const, label: t.filterUnused, dotColor: 'bg-slate-400' },
+        ]
       : []),
     { key: 'conflict', label: t.filterConflict, dotColor: 'bg-amber-500' },
     { key: 'builtin', label: t.filterBuiltin, dotColor: 'bg-sky-500' },
@@ -1265,8 +1291,10 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                       const hit = ref.formula.slice(ref.matchStart, ref.matchEnd);
                       const after = ref.formula.slice(ref.matchEnd);
                       const canJumpCell =
-                        (ref.sourceType === 'cell' || ref.sourceType === 'dataValidation') &&
-                        ref.sheetName;
+                        Boolean(ref.sheetName) &&
+                        (ref.sourceType === 'cell' ||
+                          ref.sourceType === 'dataValidation' ||
+                          (ref.sourceType === 'indirect' && /^[A-Z]+\d+$/i.test(ref.location)));
                       return (
                         <div
                           key={`${ref.sourceType}_${ref.sheetName ?? ''}_${ref.location}_${idx}`}
@@ -1437,6 +1465,11 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           {pendingDeleteStats.builtInCount > 0 && (
             <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-rose-800">
               {fmt(t.dangerDeleteBuiltIn, { n: pendingDeleteStats.builtInCount })}
+            </div>
+          )}
+          {pendingDeleteStats.dynamicRefCount > 0 && (
+            <div className="rounded-lg bg-amber-50 border border-amber-300 p-3 text-amber-950">
+              {fmt(t.dangerDeleteDynamicRef, { n: pendingDeleteStats.dynamicRefCount })}
             </div>
           )}
           {pendingDeleteStats.referencedCount > 0 && (

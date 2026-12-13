@@ -314,12 +314,158 @@ function parseSheetQualifier(token: FormulaToken): { sheetName: string; isExtern
   return null;
 }
 
+function stripXlfnPrefix(name: string): { stripped: string; offset: number } {
+  if (name.toLowerCase().startsWith('_xlfn.')) {
+    return { stripped: name.slice(6), offset: 6 };
+  }
+  return { stripped: name, offset: 0 };
+}
+
+/**
+ * Compute token indices shadowed by local LET(...) / LAMBDA(...) parameter bindings.
+ * Respects:
+ * - LET(name1, val1, [name2, val2, ...], body): `name1` is a declaration (shadowed),
+ *   NOT yet shadowed inside `val1` (so `LET(x, x + 1, x * 2)` resolves outer `x` in `val1`),
+ *   and shadowed in subsequent values and `body`.
+ * - LAMBDA(p1, ..., body): all params except the final body are declarations and shadowed in `body`.
+ * - Sheet-qualified references (`Sheet1!x`), sheet prefixes (`x!A1`), and table names (`x[Col]`)
+ *   are never shadowed by local variables.
+ */
+function computeLocalShadowedTokenIndices(tokens: FormulaToken[]): Set<number> {
+  const shadowed = new Set<number>();
+
+  // Precompute matching ')' index for every '(' token in O(N)
+  const matchClose = new Map<number, number>();
+  const stack: number[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type === 'operator' && t.value === '(') {
+      stack.push(i);
+    } else if (t.type === 'operator' && t.value === ')') {
+      const openIdx = stack.pop();
+      if (openIdx !== undefined) {
+        matchClose.set(openIdx, i);
+      }
+    }
+  }
+
+  const splitTopLevelArgs = (openIdx: number, closeIdx: number): Array<[number, number]> => {
+    const args: Array<[number, number]> = [];
+    let argStart = openIdx + 1;
+    let depth = 0;
+    for (let i = openIdx + 1; i < closeIdx; i++) {
+      const t = tokens[i];
+      if (t.type === 'operator') {
+        if (t.value === '(') depth++;
+        else if (t.value === ')') depth = Math.max(0, depth - 1);
+        else if (t.value === ',' && depth === 0) {
+          args.push([argStart, i]);
+          argStart = i + 1;
+        }
+      }
+    }
+    args.push([argStart, closeIdx]);
+    return args;
+  };
+
+  const singleUnqualifiedIdent = (start: number, end: number): number | null => {
+    let found: number | null = null;
+    for (let i = start; i < end; i++) {
+      if (tokens[i].type === 'whitespace') continue;
+      if (found !== null) return null;
+      if (tokens[i].type !== 'identifier' || tokens[i].value.includes('$')) return null;
+      found = i;
+    }
+    return found;
+  };
+
+  const walk = (start: number, end: number, activeShadows: Set<string>): void => {
+    let i = start;
+    while (i < end) {
+      const tok = tokens[i];
+      if (tok.type === 'identifier') {
+        const { stripped } = stripXlfnPrefix(tok.value);
+        const lower = stripped.toLowerCase();
+        const nextIdx = findNextNonWsIdx(tokens, i);
+        const next = nextIdx >= 0 && nextIdx < end ? tokens[nextIdx] : undefined;
+
+        if (
+          (lower === 'let' || lower === 'lambda') &&
+          next &&
+          next.type === 'operator' &&
+          next.value === '('
+        ) {
+          const closeIdx = matchClose.get(nextIdx);
+          if (closeIdx !== undefined && closeIdx < end) {
+            const args = splitTopLevelArgs(nextIdx, closeIdx);
+            if (lower === 'let' && args.length >= 3) {
+              const localShadows = new Set(activeShadows);
+              const pairCount = Math.floor((args.length - 1) / 2);
+              for (let p = 0; p < pairCount; p++) {
+                const [nameStart, nameEnd] = args[p * 2];
+                const [valStart, valEnd] = args[p * 2 + 1];
+                const declIdx = singleUnqualifiedIdent(nameStart, nameEnd);
+                if (declIdx !== null) {
+                  shadowed.add(declIdx);
+                  // Evaluate value expression BEFORE binding declName into localShadows
+                  walk(valStart, valEnd, localShadows);
+                  localShadows.add(stripXlfnPrefix(tokens[declIdx].value).stripped.toLowerCase());
+                } else {
+                  walk(nameStart, nameEnd, localShadows);
+                  walk(valStart, valEnd, localShadows);
+                }
+              }
+              for (let r = pairCount * 2; r < args.length; r++) {
+                walk(args[r][0], args[r][1], localShadows);
+              }
+              i = closeIdx + 1;
+              continue;
+            }
+            if (lower === 'lambda' && args.length >= 2) {
+              const localShadows = new Set(activeShadows);
+              for (let p = 0; p < args.length - 1; p++) {
+                const [pStart, pEnd] = args[p];
+                const declIdx = singleUnqualifiedIdent(pStart, pEnd);
+                if (declIdx !== null) {
+                  shadowed.add(declIdx);
+                  localShadows.add(stripXlfnPrefix(tokens[declIdx].value).stripped.toLowerCase());
+                } else {
+                  walk(pStart, pEnd, localShadows);
+                }
+              }
+              const [bodyStart, bodyEnd] = args[args.length - 1];
+              walk(bodyStart, bodyEnd, localShadows);
+              i = closeIdx + 1;
+              continue;
+            }
+          }
+        }
+
+        if (activeShadows.size > 0 && activeShadows.has(lower)) {
+          const prev = findPrevNonWs(tokens, i);
+          const precededByBang = prev?.type === 'operator' && prev.value === '!';
+          const followedByBang = next?.type === 'operator' && next.value === '!';
+          const followedByBracket = next?.type === 'bracket';
+          if (!precededByBang && !followedByBang && !followedByBracket) {
+            shadowed.add(i);
+          }
+        }
+      }
+      i++;
+    }
+  };
+
+  walk(0, tokens.length, new Set());
+  return shadowed;
+}
+
 /**
  * Locate all defined name usages in an Excel formula, respecting:
  * - String literals & quoted sheet names (never matched)
  * - Sheet qualification: Sheet2!LocalName matches Sheet2's local name only
  * - External workbook qualification: [1]Sheet1!SomeName is NOT a local defined name
  * - Scope shadowing: unqualified name in Sheet1 binds Sheet1's local name before Workbook global name
+ * - Local LET(...) and LAMBDA(...) parameter shadowing
  * - Cell addresses (A1, $B$5) and structured table refs (Table1[Col]) are skipped
  * - LAMBDA named functions (MyFunc(...)) ARE matched if present in defined names
  */
@@ -335,11 +481,17 @@ export function findDefinedNamesInFormula(
 
   const byLowerName = prebuiltByLowerName ?? buildTargetsByLowerName(targets);
   const tokens = prebuiltTokens ?? tokenizeExcelFormula(formula);
+  const lowerFormula = formula.toLowerCase();
+  const localShadowed =
+    lowerFormula.includes('let') || lowerFormula.includes('lambda')
+      ? computeLocalShadowedTokenIndices(tokens)
+      : null;
   const hits: FormulaNameHit[] = [];
 
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
     if (tok.type !== 'identifier') continue;
+    if (localShadowed?.has(i)) continue;
 
     // Skip cell references with '$' (defined names cannot contain '$')
     if (tok.value.includes('$')) continue;
@@ -686,4 +838,191 @@ export function remapExternalLinkIndicesInFormula(
     formula: applyTextReplacements(formula, replacements),
     count: replacements.length,
   };
+}
+
+export interface IndirectNameHit {
+  targetId: string;
+  start: number;
+  end: number;
+  matchKind: 'exact' | 'prefix';
+}
+
+/**
+ * Scan INDIRECT(...) calls inside an Excel formula for string literals that reference
+ * defined names either directly (`INDIRECT("TotalRevenue")`, `INDIRECT("Sheet1!LocalRev")`)
+ * or via dynamic prefix concatenation (`INDIRECT("Rev_" & $B$1)`).
+ * These references are non-rewritable safety hints to prevent accidental deletion.
+ */
+export function findIndirectNameRefsInFormula(
+  formula: string,
+  targets: ResolvableNameTarget[],
+  sheetNameToIndex: Map<string, number>,
+  currentSheetIndex: number | null,
+  prebuiltByLowerName?: Map<string, ResolvableNameTarget[]>,
+  prebuiltTokens?: FormulaToken[],
+): IndirectNameHit[] {
+  if (!formula || targets.length === 0) return [];
+  if (!formula.toLowerCase().includes('indirect')) return [];
+
+  const byLowerName = prebuiltByLowerName ?? buildTargetsByLowerName(targets);
+  const tokens = prebuiltTokens ?? tokenizeExcelFormula(formula);
+  const hits: IndirectNameHit[] = [];
+  const seenTargets = new Set<string>();
+
+  const parseQuotedSheetAndName = (raw: string): { sheetIdx: number | null | 'missing'; namePart: string } => {
+    const trimmed = raw.trim();
+    const quotedMatch = /^'((?:[^']|'')+)'!(.+)$/.exec(trimmed);
+    if (quotedMatch) {
+      const sheetRaw = quotedMatch[1].replace(/''/g, "'");
+      if (sheetRaw.includes('[')) return { sheetIdx: 'missing', namePart: '' };
+      const idx = sheetNameToIndex.get(sheetRaw.toLowerCase());
+      return { sheetIdx: idx ?? 'missing', namePart: quotedMatch[2].trim() };
+    }
+    const bangIdx = trimmed.indexOf('!');
+    if (bangIdx > 0) {
+      const sheetRaw = trimmed.slice(0, bangIdx).trim();
+      if (sheetRaw.includes('[')) return { sheetIdx: 'missing', namePart: '' };
+      const idx = sheetNameToIndex.get(sheetRaw.toLowerCase());
+      return { sheetIdx: idx ?? 'missing', namePart: trimmed.slice(bangIdx + 1).trim() };
+    }
+    return { sheetIdx: null, namePart: trimmed };
+  };
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok.type !== 'identifier') continue;
+    const { stripped } = stripXlfnPrefix(tok.value);
+    if (stripped.toLowerCase() !== 'indirect') continue;
+
+    const openIdx = findNextNonWsIdx(tokens, i);
+    if (openIdx < 0 || tokens[openIdx].type !== 'operator' || tokens[openIdx].value !== '(') {
+      continue;
+    }
+
+    // Find end of first argument (comma at depth 0 or matching ')')
+    let depth = 0;
+    let firstArgEnd = -1;
+    for (let j = openIdx + 1; j < tokens.length; j++) {
+      const t = tokens[j];
+      if (t.type === 'operator') {
+        if (t.value === '(') depth++;
+        else if (t.value === ')') {
+          if (depth === 0) {
+            firstArgEnd = j;
+            break;
+          }
+          depth--;
+        } else if (t.value === ',' && depth === 0) {
+          firstArgEnd = j;
+          break;
+        }
+      }
+    }
+    if (firstArgEnd < 0) continue;
+
+    let isDynamicConcat = false;
+    const stringTokens: FormulaToken[] = [];
+    for (let j = openIdx + 1; j < firstArgEnd; j++) {
+      const t = tokens[j];
+      if (t.type === 'string') {
+        stringTokens.push(t);
+      } else if (t.type === 'operator' && t.value === '&') {
+        isDynamicConcat = true;
+      } else if (t.type === 'identifier') {
+        const sLower = stripXlfnPrefix(t.value).stripped.toLowerCase();
+        if (sLower === 'concat' || sLower === 'concatenate' || sLower === 'textjoin') {
+          isDynamicConcat = true;
+        }
+      }
+    }
+
+    for (const strTok of stringTokens) {
+      const unescaped = strTok.value.slice(1, -1).replace(/""/g, '"');
+      const { sheetIdx, namePart } = parseQuotedSheetAndName(unescaped);
+      if (sheetIdx === 'missing' || !namePart) continue;
+      if (isCellReferenceLike(namePart)) continue;
+
+      const lowerPart = namePart.toLowerCase();
+
+      // 1. Exact match
+      const exactGroup = byLowerName.get(lowerPart);
+      if (exactGroup && exactGroup.length > 0) {
+        const resolved =
+          sheetIdx !== null
+            ? (exactGroup.find((c) => c.localSheetId === sheetIdx) ??
+              exactGroup.find((c) => c.localSheetId === null))
+            : (currentSheetIndex !== null
+                ? exactGroup.find((c) => c.localSheetId === currentSheetIndex)
+                : undefined) ?? exactGroup.find((c) => c.localSheetId === null);
+        if (resolved && !seenTargets.has(resolved.id)) {
+          seenTargets.add(resolved.id);
+          hits.push({
+            targetId: resolved.id,
+            start: strTok.start,
+            end: strTok.end,
+            matchKind: 'exact',
+          });
+        }
+      }
+
+      // 2. Dynamic prefix match (e.g. INDIRECT("Rev_" & $B$1))
+      if (
+        isDynamicConcat &&
+        namePart.length >= 2 &&
+        !/[!:[\]\s]/.test(namePart)
+      ) {
+        for (const t of targets) {
+          if (seenTargets.has(t.id)) continue;
+          if (!t.name.toLowerCase().startsWith(lowerPart)) continue;
+          const scopeMatches =
+            sheetIdx !== null
+              ? t.localSheetId === sheetIdx || t.localSheetId === null
+              : t.localSheetId === null || t.localSheetId === currentSheetIndex;
+          if (!scopeMatches) continue;
+          seenTargets.add(t.id);
+          hits.push({
+            targetId: t.id,
+            start: strTok.start,
+            end: strTok.end,
+            matchKind: 'prefix',
+          });
+        }
+      }
+    }
+  }
+
+  return hits;
+}
+
+function parseExcelColNumber(col: string): number {
+  let num = 0;
+  const upper = col.toUpperCase();
+  for (let i = 0; i < upper.length; i++) {
+    num = num * 26 + (upper.charCodeAt(i) - 64);
+  }
+  return num;
+}
+
+/**
+ * Compute how many cells an OOXML A1 range string (e.g. "D2:D5000" or "A1:C10") covers.
+ * Supports space-separated multi-area refs; returns at least 1.
+ */
+export function countA1RangeCells(ref: string): number {
+  const trimmed = ref.trim();
+  if (!trimmed) return 1;
+  let total = 0;
+  for (const part of trimmed.split(/\s+/)) {
+    const m = /^\$?([A-Za-z]{1,3})\$?(\d+)(?::\$?([A-Za-z]{1,3})\$?(\d+))?$/.exec(part);
+    if (!m) continue;
+    const c1 = parseExcelColNumber(m[1]);
+    const r1 = Number.parseInt(m[2], 10);
+    if (m[3] && m[4]) {
+      const c2 = parseExcelColNumber(m[3]);
+      const r2 = Number.parseInt(m[4], 10);
+      total += (Math.abs(c2 - c1) + 1) * (Math.abs(r2 - r1) + 1);
+    } else {
+      total += 1;
+    }
+  }
+  return Math.max(1, total);
 }

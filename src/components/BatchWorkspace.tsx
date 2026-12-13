@@ -607,6 +607,11 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                                 {t.filterHidden} {item.analysis.summary.hidden}
                               </span>
                             )}
+                            {item.analysis.summary.dynamicRef > 0 && (
+                              <span className="rounded bg-amber-100 text-amber-800 px-1.5 py-0.5 font-medium">
+                                {t.filterDynamicRef} {item.analysis.summary.dynamicRef}
+                              </span>
+                            )}
                             {item.analysis.summary.unused > 0 && (
                               <span className="rounded bg-slate-100 text-slate-600 px-1.5 py-0.5 font-medium">
                                 {t.filterUnused} {item.analysis.summary.unused}
@@ -709,6 +714,7 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                   [
                     ['protectBuiltIn', t.ruleProtectBuiltin],
                     ['protectReferenced', t.ruleProtectReferenced],
+                    ['protectDynamicRefs', t.ruleProtectDynamicRefs],
                     ['removeOrphanExternalLinks', t.ruleRemoveOrphanExt],
                   ] as const
                 ).map(([key, label]) => (

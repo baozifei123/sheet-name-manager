@@ -101,6 +101,108 @@
       "shadowingSheets": [],
       "expectedFormula": "GlobalTax + 1",
       "expectedCount": 1
+    },
+    {
+      "label": "LET local binding shadows outer defined name in declaration and body",
+      "formula": "LET(TaxRate, 0.25, A1 * TaxRate)",
+      "oldName": "TaxRate",
+      "newName": "VatRate",
+      "oldScopeSheet": null,
+      "newScopeSheet": null,
+      "currentSheet": "Sheet1",
+      "shadowingSheets": [],
+      "expectedFormula": "LET(TaxRate, 0.25, A1 * TaxRate)",
+      "expectedCount": 0
+    },
+    {
+      "label": "LET value expression captures outer defined name before local binding takes effect",
+      "formula": "LET(TaxRate, TaxRate + 0.01, TaxRate * 100)",
+      "oldName": "TaxRate",
+      "newName": "VatRate",
+      "oldScopeSheet": null,
+      "newScopeSheet": null,
+      "currentSheet": "Sheet1",
+      "shadowingSheets": [],
+      "expectedFormula": "LET(TaxRate, VatRate + 0.01, TaxRate * 100)",
+      "expectedCount": 1
+    },
+    {
+      "label": "LET body still rewrites sheet-qualified outer reference while shadowing unqualified local",
+      "formula": "LET(TaxRate, 0.1, Sheet1!TaxRate + TaxRate)",
+      "oldName": "TaxRate",
+      "newName": "VatRate",
+      "oldScopeSheet": null,
+      "newScopeSheet": null,
+      "currentSheet": "Sheet1",
+      "shadowingSheets": [],
+      "expectedFormula": "LET(TaxRate, 0.1, Sheet1!VatRate + TaxRate)",
+      "expectedCount": 1
+    },
+    {
+      "label": "LAMBDA parameter shadows outer defined name inside body only",
+      "formula": "LAMBDA(Revenue, Revenue * TaxRate)(100) + Revenue",
+      "oldName": "Revenue",
+      "newName": "NetRevenue",
+      "oldScopeSheet": null,
+      "newScopeSheet": null,
+      "currentSheet": "Sheet1",
+      "shadowingSheets": [],
+      "expectedFormula": "LAMBDA(Revenue, Revenue * TaxRate)(100) + NetRevenue",
+      "expectedCount": 1
+    },
+    {
+      "label": "nested _xlfn.LET and _xlfn.LAMBDA preserve outer shadows while rewriting unbound outer names",
+      "formula": "_xlfn.LET(a, Revenue, _xlfn.LAMBDA(b, a + b + TaxRate))",
+      "oldName": "Revenue",
+      "newName": "NetRevenue",
+      "oldScopeSheet": null,
+      "newScopeSheet": null,
+      "currentSheet": "Sheet1",
+      "shadowingSheets": [],
+      "expectedFormula": "_xlfn.LET(a, NetRevenue, _xlfn.LAMBDA(b, a + b + TaxRate))",
+      "expectedCount": 1
+    },
+    {
+      "label": "nested _xlfn.LAMBDA shadows outer name when bound as inner parameter",
+      "formula": "_xlfn.LET(a, 10, _xlfn.LAMBDA(TaxRate, a * TaxRate)) + TaxRate",
+      "oldName": "TaxRate",
+      "newName": "VatRate",
+      "oldScopeSheet": null,
+      "newScopeSheet": null,
+      "currentSheet": "Sheet1",
+      "shadowingSheets": [],
+      "expectedFormula": "_xlfn.LET(a, 10, _xlfn.LAMBDA(TaxRate, a * TaxRate)) + VatRate",
+      "expectedCount": 1
+    }
+  ],
+  "indirectCases": [
+    {
+      "label": "exact string literal inside INDIRECT matches defined name",
+      "formula": "SUM(INDIRECT(\"TotalRevenue\"))",
+      "candidates": ["TotalRevenue", "Cost"],
+      "currentSheet": "Sheet1",
+      "expectedNames": ["TotalRevenue"]
+    },
+    {
+      "label": "dynamic prefix concatenation matches all matching defined names",
+      "formula": "SUM(INDIRECT(\"Rev_\" & $B$1))",
+      "candidates": ["Rev_2025", "Rev_2026", "Cost_2026"],
+      "currentSheet": "Sheet1",
+      "expectedNames": ["Rev_2025", "Rev_2026"]
+    },
+    {
+      "label": "INDIRECT pointing to plain cell reference is ignored",
+      "formula": "INDIRECT(\"A1:B10\")",
+      "candidates": ["A1", "Revenue"],
+      "currentSheet": "Sheet1",
+      "expectedNames": []
+    },
+    {
+      "label": "INDIRECT with CONCAT dynamic prefix matches names",
+      "formula": "INDIRECT(CONCAT(\"Margin_\", C1))",
+      "candidates": ["Margin_Q1", "Margin_Q2", "TaxRate"],
+      "currentSheet": "Sheet1",
+      "expectedNames": ["Margin_Q1", "Margin_Q2"]
     }
   ]
 }

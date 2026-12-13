@@ -1,9 +1,11 @@
 import { unzipSync } from 'fflate';
 import {
   buildTargetsByLowerName,
+  countA1RangeCells,
   extractErrorTokens,
   extractExternalRefs,
   findDefinedNamesInFormula,
+  findIndirectNameRefsInFormula,
   tokenizeExcelFormula,
   type ResolvableNameTarget,
 } from './formulaTokenizer';
@@ -331,6 +333,8 @@ export function analyzeWorkbook(
       location: string;
       rewritable: boolean;
       sourceNameId?: string;
+      sharedRange?: string;
+      affectedCellCount?: number;
     },
     skipTargetId?: string,
   ) => {
@@ -363,6 +367,36 @@ export function analyzeWorkbook(
         matchEnd: hit.end,
         rewritable: metaInfo.rewritable,
         sourceNameId: metaInfo.sourceNameId,
+        sharedRange: metaInfo.sharedRange,
+        affectedCellCount: metaInfo.affectedCellCount,
+      });
+    }
+    // Dynamic INDIRECT(...) string-literal / prefix-concat reference detection (non-rewritable safety hint)
+    const indirectHits = findIndirectNameRefsInFormula(
+      formula,
+      targets,
+      sheetNameToIndex,
+      currentSheetIndex,
+      targetsByLowerName,
+      tokens,
+    );
+    for (const hit of indirectHits) {
+      if (hit.targetId === skipTargetId) continue;
+      if (metaInfo.sourceNameId) {
+        depsBySourceId.get(metaInfo.sourceNameId)?.add(hit.targetId);
+      }
+      refsByTargetId.get(hit.targetId)?.push({
+        sourceType: 'indirect',
+        filePath: metaInfo.filePath,
+        sheetName: metaInfo.sheetName,
+        location: metaInfo.location,
+        formula,
+        matchStart: hit.start,
+        matchEnd: hit.end,
+        rewritable: false,
+        sourceNameId: metaInfo.sourceNameId,
+        sharedRange: metaInfo.sharedRange,
+        affectedCellCount: metaInfo.affectedCellCount,
       });
     }
   };
@@ -420,16 +454,20 @@ export function analyzeWorkbook(
           const formula = decodeXmlEntities(fEl.innerXml);
           const fType = fEl.attrs['t'];
           const fRef = fEl.attrs['ref'];
-          const location =
-            fRef && fRef !== coord && (fType === 'shared' || fType === 'array')
-              ? `${coord} (${fType} ${fRef})`
-              : coord;
+          const isMultiCell = Boolean(
+            fRef && fRef !== coord && (fType === 'shared' || fType === 'array'),
+          );
+          const sharedRange = isMultiCell ? fRef : undefined;
+          const affectedCellCount = isMultiCell && fRef ? countA1RangeCells(fRef) : 1;
+          const location = isMultiCell ? `${coord} (${fType} ${fRef})` : coord;
           recordFormulaHits(formula, sheet.index, {
             sourceType: 'cell',
             filePath: sheet.path,
             sheetName: sheet.name,
             location,
             rewritable: true,
+            sharedRange,
+            affectedCellCount,
           });
         }
       }
@@ -724,11 +762,13 @@ export function analyzeWorkbook(
         ? 'Workbook'
         : (sheetByIndex.get(dn.localSheetId)?.name ?? `Invalid Sheet #${dn.localSheetId + 1}`);
 
+    const hasDynamicRef = references.some((r) => r.sourceType === 'indirect');
     const categories: DiagnosticCategory[] = [];
     if (builtIn) categories.push('builtin');
     if (errorTokens.length > 0) categories.push('error');
     if (ext.rawRefs.length > 0) categories.push('external');
     if (dn.hidden) categories.push('hidden');
+    if (hasDynamicRef) categories.push('dynamicRef');
     if (!builtIn && references.length === 0) categories.push('unused');
     if (!builtIn && (nameOccurrenceCount.get(dn.name.toLowerCase()) ?? 0) > 1) {
       categories.push('conflict');
@@ -761,6 +801,7 @@ export function analyzeWorkbook(
     hidden: 0,
     unused: 0,
     conflict: 0,
+    dynamicRef: 0,
     healthy: 0,
   };
 
@@ -771,6 +812,7 @@ export function analyzeWorkbook(
     if (n.categories.includes('hidden')) summary.hidden++;
     if (n.categories.includes('unused')) summary.unused++;
     if (n.categories.includes('conflict')) summary.conflict++;
+    if (n.categories.includes('dynamicRef')) summary.dynamicRef++;
     const hasProblem =
       n.categories.includes('error') ||
       n.categories.includes('external') ||

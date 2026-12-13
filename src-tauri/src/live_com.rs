@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -211,13 +211,327 @@ struct ScannedIdent {
     qualifier_start: Option<usize>,
 }
 
+#[derive(Debug, Clone)]
+enum LightTokKind {
+    Ident,
+    Str,
+    Bracket,
+    Op(char),
+    Other,
+}
+
+#[derive(Debug, Clone)]
+struct LightTok {
+    kind: LightTokKind,
+    start: usize,
+    end: usize,
+}
+
+fn tokenize_light(formula: &str) -> Vec<LightTok> {
+    let chars: Vec<(usize, char)> = formula.char_indices().collect();
+    let len = chars.len();
+    let mut i = 0usize;
+    let mut out = Vec::new();
+    while i < len {
+        let (byte_pos, ch) = chars[i];
+        if ch.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if ch == '"' {
+            let start = byte_pos;
+            i += 1;
+            while i < len {
+                if chars[i].1 == '"' {
+                    if i + 1 < len && chars[i + 1].1 == '"' {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            let end = if i < len { chars[i].0 } else { formula.len() };
+            out.push(LightTok {
+                kind: LightTokKind::Str,
+                start,
+                end,
+            });
+            continue;
+        }
+        if ch == '\'' {
+            let start = byte_pos;
+            i += 1;
+            while i < len {
+                if chars[i].1 == '\'' {
+                    if i + 1 < len && chars[i + 1].1 == '\'' {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            let end = if i < len { chars[i].0 } else { formula.len() };
+            out.push(LightTok {
+                kind: LightTokKind::Other,
+                start,
+                end,
+            });
+            continue;
+        }
+        if ch == '[' {
+            let start = byte_pos;
+            let mut depth = 0i32;
+            while i < len {
+                if chars[i].1 == '\'' && i + 1 < len {
+                    i += 2;
+                    continue;
+                }
+                if chars[i].1 == '[' {
+                    depth += 1;
+                } else if chars[i].1 == ']' {
+                    depth -= 1;
+                    if depth == 0 {
+                        i += 1;
+                        break;
+                    }
+                }
+                i += 1;
+            }
+            let end = if i < len { chars[i].0 } else { formula.len() };
+            out.push(LightTok {
+                kind: LightTokKind::Bracket,
+                start,
+                end,
+            });
+            continue;
+        }
+        if ch.is_alphabetic() || ch == '_' || ch == '\\' || ch == '$' {
+            let start = byte_pos;
+            i += 1;
+            while i < len {
+                let c = chars[i].1;
+                if c.is_alphanumeric() || c == '_' || c == '.' || c == '$' || c == '?' || c == '\\'
+                {
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            let end = if i < len { chars[i].0 } else { formula.len() };
+            out.push(LightTok {
+                kind: LightTokKind::Ident,
+                start,
+                end,
+            });
+            continue;
+        }
+        let end = if i + 1 < len {
+            chars[i + 1].0
+        } else {
+            formula.len()
+        };
+        if matches!(ch, '(' | ')' | ',' | '!' | '&') {
+            out.push(LightTok {
+                kind: LightTokKind::Op(ch),
+                start: byte_pos,
+                end,
+            });
+        } else {
+            out.push(LightTok {
+                kind: LightTokKind::Other,
+                start: byte_pos,
+                end,
+            });
+        }
+        i += 1;
+    }
+    out
+}
+
+fn strip_xlfn_lower(ident: &str) -> String {
+    let lower = ident.to_lowercase();
+    if let Some(rest) = lower.strip_prefix("_xlfn.") {
+        rest.to_string()
+    } else {
+        lower
+    }
+}
+
+/// Compute start byte offsets of identifier tokens shadowed by local `LET(...)` / `LAMBDA(...)` bindings.
+/// Mirrors TypeScript `computeLocalShadowedTokenIndices` exactly.
+fn compute_local_shadowed_byte_starts(formula: &str) -> HashSet<usize> {
+    let tokens = tokenize_light(formula);
+    let mut match_close: HashMap<usize, usize> = HashMap::new();
+    let mut stack: Vec<usize> = Vec::new();
+    for (idx, t) in tokens.iter().enumerate() {
+        match t.kind {
+            LightTokKind::Op('(') => stack.push(idx),
+            LightTokKind::Op(')') => {
+                if let Some(open) = stack.pop() {
+                    match_close.insert(open, idx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn split_args(tokens: &[LightTok], open: usize, close: usize) -> Vec<(usize, usize)> {
+        let mut args = Vec::new();
+        let mut start = open + 1;
+        let mut depth = 0i32;
+        for (i, t) in tokens.iter().enumerate().take(close).skip(open + 1) {
+            match t.kind {
+                LightTokKind::Op('(') => depth += 1,
+                LightTokKind::Op(')') => depth = (depth - 1).max(0),
+                LightTokKind::Op(',') if depth == 0 => {
+                    args.push((start, i));
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        args.push((start, close));
+        args
+    }
+
+    fn single_unqualified_ident(
+        formula: &str,
+        tokens: &[LightTok],
+        start: usize,
+        end: usize,
+    ) -> Option<usize> {
+        if end != start + 1 {
+            return None;
+        }
+        if matches!(tokens[start].kind, LightTokKind::Ident)
+            && !formula[tokens[start].start..tokens[start].end].contains('$')
+        {
+            Some(start)
+        } else {
+            None
+        }
+    }
+
+    fn walk(
+        formula: &str,
+        tokens: &[LightTok],
+        match_close: &HashMap<usize, usize>,
+        start: usize,
+        end: usize,
+        active_shadows: &HashSet<String>,
+        out: &mut HashSet<usize>,
+    ) {
+        let mut i = start;
+        while i < end {
+            if matches!(tokens[i].kind, LightTokKind::Ident) {
+                let raw = &formula[tokens[i].start..tokens[i].end];
+                let lower = strip_xlfn_lower(raw);
+                let next_is_open =
+                    i + 1 < end && matches!(tokens[i + 1].kind, LightTokKind::Op('('));
+                if (lower == "let" || lower == "lambda") && next_is_open {
+                    if let Some(&close_idx) = match_close.get(&(i + 1)) {
+                        if close_idx < end {
+                            let args = split_args(tokens, i + 1, close_idx);
+                            if lower == "let" && args.len() >= 3 {
+                                let mut local = active_shadows.clone();
+                                let pair_count = (args.len() - 1) / 2;
+                                for p in 0..pair_count {
+                                    let (ns, ne) = args[p * 2];
+                                    let (vs, ve) = args[p * 2 + 1];
+                                    if let Some(decl_idx) =
+                                        single_unqualified_ident(formula, tokens, ns, ne)
+                                    {
+                                        out.insert(tokens[decl_idx].start);
+                                        walk(formula, tokens, match_close, vs, ve, &local, out);
+                                        let decl_name = strip_xlfn_lower(
+                                            &formula[tokens[decl_idx].start..tokens[decl_idx].end],
+                                        );
+                                        local.insert(decl_name);
+                                    } else {
+                                        walk(formula, tokens, match_close, ns, ne, &local, out);
+                                        walk(formula, tokens, match_close, vs, ve, &local, out);
+                                    }
+                                }
+                                for &(rs, re) in args.iter().skip(pair_count * 2) {
+                                    walk(formula, tokens, match_close, rs, re, &local, out);
+                                }
+                                i = close_idx + 1;
+                                continue;
+                            }
+                            if lower == "lambda" && args.len() >= 2 {
+                                let mut local = active_shadows.clone();
+                                for &(ps, pe) in args.iter().take(args.len() - 1) {
+                                    if let Some(decl_idx) =
+                                        single_unqualified_ident(formula, tokens, ps, pe)
+                                    {
+                                        out.insert(tokens[decl_idx].start);
+                                        let decl_name = strip_xlfn_lower(
+                                            &formula[tokens[decl_idx].start..tokens[decl_idx].end],
+                                        );
+                                        local.insert(decl_name);
+                                    } else {
+                                        walk(formula, tokens, match_close, ps, pe, &local, out);
+                                    }
+                                }
+                                let (bs, be) = args[args.len() - 1];
+                                walk(formula, tokens, match_close, bs, be, &local, out);
+                                i = close_idx + 1;
+                                continue;
+                            }
+                        }
+                    }
+                }
+
+                if !active_shadows.is_empty() && active_shadows.contains(&lower) {
+                    let preceded_by_bang =
+                        i > 0 && matches!(tokens[i - 1].kind, LightTokKind::Op('!'));
+                    let followed_by_bang =
+                        i + 1 < tokens.len() && matches!(tokens[i + 1].kind, LightTokKind::Op('!'));
+                    let followed_by_bracket =
+                        i + 1 < tokens.len() && matches!(tokens[i + 1].kind, LightTokKind::Bracket);
+                    if !preceded_by_bang && !followed_by_bang && !followed_by_bracket {
+                        out.insert(tokens[i].start);
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+
+    let mut shadowed = HashSet::new();
+    let empty = HashSet::new();
+    walk(
+        formula,
+        &tokens,
+        &match_close,
+        0,
+        tokens.len(),
+        &empty,
+        &mut shadowed,
+    );
+    shadowed
+}
+
 /// Unified single-pass Excel formula scanner shared by both reference lookup and formula rewriting.
 /// Handles strings, quoted sheets, external brackets `[1]Sheet1!Name`, escaped `']` in structured
-/// table refs, 3D sheet ranges `Sheet1:Sheet3!A1`, cell addresses, and `_xlfn.` prefixes.
+/// table refs, 3D sheet ranges `Sheet1:Sheet3!A1`, cell addresses, `_xlfn.` prefixes,
+/// and local `LET`/`LAMBDA` parameter shadowing.
 fn scan_formula_identifiers(formula: &str) -> Vec<ScannedIdent> {
     if formula.is_empty() {
         return Vec::new();
     }
+
+    let lower_ascii = formula.to_ascii_lowercase();
+    let local_shadowed: Option<HashSet<usize>> =
+        if lower_ascii.contains("let") || lower_ascii.contains("lambda") {
+            Some(compute_local_shadowed_byte_starts(formula))
+        } else {
+            None
+        };
 
     let chars: Vec<(usize, char)> = formula.char_indices().collect();
     let len = chars.len();
@@ -405,8 +719,12 @@ fn scan_formula_identifiers(formula: &str) -> Vec<ScannedIdent> {
             }
 
             let is_table_name = j < len && chars[j].1 == '[';
+            let is_local_shadowed = local_shadowed
+                .as_ref()
+                .map(|s| s.contains(&start))
+                .unwrap_or(false);
 
-            if !is_3d_sheet_start && !is_table_name && !ident.contains('$') {
+            if !is_3d_sheet_start && !is_table_name && !is_local_shadowed && !ident.contains('$') {
                 let (check_start, check_name) = if ident.to_ascii_lowercase().starts_with("_xlfn.")
                 {
                     (start + 6, &ident[6..])
@@ -503,6 +821,219 @@ pub fn find_identifiers_in_formula(
                 start: js_start,
                 end: js_end,
             });
+        }
+    }
+
+    hits
+}
+
+/// Scan `INDIRECT(...)` calls for string-literal exact matches or dynamic prefix-concat matches
+/// against defined names (mirrors TypeScript `findIndirectNameRefsInFormula`).
+pub fn find_indirect_refs_in_formula(
+    formula: &str,
+    candidates: &[LiveNameItem],
+    current_sheet: Option<&str>,
+) -> Vec<FormulaIdentifierHit> {
+    if formula.is_empty() || candidates.is_empty() {
+        return Vec::new();
+    }
+    if !formula.to_ascii_lowercase().contains("indirect") {
+        return Vec::new();
+    }
+
+    let mut by_short: HashMap<String, Vec<&LiveNameItem>> = HashMap::new();
+    for item in candidates {
+        by_short
+            .entry(item.short_name.to_lowercase())
+            .or_default()
+            .push(item);
+    }
+
+    let parse_sheet_and_name = |raw: &str| -> (Option<String>, String, bool) {
+        let trimmed = raw.trim();
+        if let Some(rest) = trimmed.strip_prefix('\'') {
+            // Find closing quote before '!'
+            let bytes = rest.as_bytes();
+            let mut idx = 0usize;
+            let mut sheet = String::new();
+            while idx < bytes.len() {
+                if bytes[idx] == b'\'' {
+                    if idx + 1 < bytes.len() && bytes[idx + 1] == b'\'' {
+                        sheet.push('\'');
+                        idx += 2;
+                        continue;
+                    }
+                    if idx + 1 < bytes.len() && bytes[idx + 1] == b'!' {
+                        if sheet.contains('[') {
+                            return (None, String::new(), true);
+                        }
+                        let name_part = rest[idx + 2..].trim().to_string();
+                        return (Some(sheet), name_part, false);
+                    }
+                    break;
+                }
+                let ch = rest[idx..].chars().next().unwrap();
+                sheet.push(ch);
+                idx += ch.len_utf8();
+            }
+        }
+        if let Some(bang_idx) = trimmed.find('!') {
+            let sheet_raw = trimmed[..bang_idx].trim();
+            if sheet_raw.contains('[') {
+                return (None, String::new(), true);
+            }
+            if !sheet_raw.is_empty() {
+                return (
+                    Some(sheet_raw.to_string()),
+                    trimmed[bang_idx + 1..].trim().to_string(),
+                    false,
+                );
+            }
+        }
+        (None, trimmed.to_string(), false)
+    };
+
+    let tokens = tokenize_light(formula);
+    let mut hits = Vec::new();
+    let mut seen_targets: HashSet<String> = HashSet::new();
+
+    for i in 0..tokens.len() {
+        if !matches!(tokens[i].kind, LightTokKind::Ident) {
+            continue;
+        }
+        let lower = strip_xlfn_lower(&formula[tokens[i].start..tokens[i].end]);
+        if lower != "indirect" {
+            continue;
+        }
+        if i + 1 >= tokens.len() || !matches!(tokens[i + 1].kind, LightTokKind::Op('(')) {
+            continue;
+        }
+
+        let mut depth = 0i32;
+        let mut first_arg_end: Option<usize> = None;
+        for (j, tok) in tokens.iter().enumerate().skip(i + 2) {
+            match tok.kind {
+                LightTokKind::Op('(') => depth += 1,
+                LightTokKind::Op(')') => {
+                    if depth == 0 {
+                        first_arg_end = Some(j);
+                        break;
+                    }
+                    depth -= 1;
+                }
+                LightTokKind::Op(',') if depth == 0 => {
+                    first_arg_end = Some(j);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let Some(arg_end) = first_arg_end else {
+            continue;
+        };
+
+        let mut is_dynamic_concat = false;
+        let mut str_tokens: Vec<&LightTok> = Vec::new();
+        for tok in tokens.iter().take(arg_end).skip(i + 2) {
+            match tok.kind {
+                LightTokKind::Str => str_tokens.push(tok),
+                LightTokKind::Op('&') => is_dynamic_concat = true,
+                LightTokKind::Ident => {
+                    let s = strip_xlfn_lower(&formula[tok.start..tok.end]);
+                    if s == "concat" || s == "concatenate" || s == "textjoin" {
+                        is_dynamic_concat = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        for str_tok in str_tokens {
+            let raw_str = &formula[str_tok.start..str_tok.end];
+            if raw_str.len() < 2 {
+                continue;
+            }
+            let unescaped = raw_str[1..raw_str.len() - 1].replace("\"\"", "\"");
+            let (q_sheet, name_part, is_external) = parse_sheet_and_name(&unescaped);
+            if is_external || name_part.is_empty() || is_cell_reference_like(&name_part) {
+                continue;
+            }
+            let lower_part = name_part.to_lowercase();
+            let js_start = formula[..str_tok.start].encode_utf16().count();
+            let js_end = formula[..str_tok.end].encode_utf16().count();
+
+            // 1. Exact match
+            if let Some(group) = by_short.get(&lower_part) {
+                let resolved = if let Some(ref qs) = q_sheet {
+                    group
+                        .iter()
+                        .find(|item| {
+                            item.scope_sheet
+                                .as_deref()
+                                .map(|s| s.eq_ignore_ascii_case(qs))
+                                .unwrap_or(false)
+                        })
+                        .or_else(|| group.iter().find(|item| item.scope_sheet.is_none()))
+                } else {
+                    current_sheet
+                        .and_then(|cs| {
+                            group.iter().find(|item| {
+                                item.scope_sheet
+                                    .as_deref()
+                                    .map(|s| s.eq_ignore_ascii_case(cs))
+                                    .unwrap_or(false)
+                            })
+                        })
+                        .or_else(|| group.iter().find(|item| item.scope_sheet.is_none()))
+                };
+                if let Some(target) = resolved {
+                    if seen_targets.insert(target.full_name.to_lowercase()) {
+                        hits.push(FormulaIdentifierHit {
+                            target_full_name: target.full_name.clone(),
+                            start: js_start,
+                            end: js_end,
+                        });
+                    }
+                }
+            }
+
+            // 2. Prefix concat match (e.g. INDIRECT("Rev_" & $B$1))
+            if is_dynamic_concat
+                && name_part.chars().count() >= 2
+                && !name_part
+                    .chars()
+                    .any(|c| matches!(c, '!' | ':' | '[' | ']') || c.is_whitespace())
+            {
+                for item in candidates {
+                    if !item.short_name.to_lowercase().starts_with(&lower_part) {
+                        continue;
+                    }
+                    let scope_matches = if let Some(ref qs) = q_sheet {
+                        item.scope_sheet.is_none()
+                            || item
+                                .scope_sheet
+                                .as_deref()
+                                .map(|s| s.eq_ignore_ascii_case(qs))
+                                .unwrap_or(false)
+                    } else {
+                        item.scope_sheet.is_none()
+                            || current_sheet
+                                .and_then(|cs| {
+                                    item.scope_sheet
+                                        .as_deref()
+                                        .map(|s| s.eq_ignore_ascii_case(cs))
+                                })
+                                .unwrap_or(false)
+                    };
+                    if scope_matches && seen_targets.insert(item.full_name.to_lowercase()) {
+                        hits.push(FormulaIdentifierHit {
+                            target_full_name: item.full_name.clone(),
+                            start: js_start,
+                            end: js_end,
+                        });
+                    }
+                }
+            }
         }
     }
 
@@ -1314,7 +1845,7 @@ mod win_com {
             references_by_name.insert(n.full_name.clone(), Vec::new());
         }
 
-        // 1. Other defined names referencing defined names
+        // 1. Other defined names referencing defined names (direct + INDIRECT dynamic refs)
         for dn in &names {
             let hits =
                 find_identifiers_in_formula(&dn.refers_to, &names, dn.scope_sheet.as_deref());
@@ -1325,6 +1856,23 @@ mod win_com {
                 if let Some(list) = references_by_name.get_mut(&hit.target_full_name) {
                     list.push(LiveReferenceItem {
                         source_type: "definedName".to_string(),
+                        sheet_name: dn.scope_sheet.clone(),
+                        location: dn.short_name.clone(),
+                        formula: dn.refers_to.clone(),
+                        match_start: hit.start,
+                        match_end: hit.end,
+                    });
+                }
+            }
+            for hit in
+                find_indirect_refs_in_formula(&dn.refers_to, &names, dn.scope_sheet.as_deref())
+            {
+                if hit.target_full_name.eq_ignore_ascii_case(&dn.full_name) {
+                    continue;
+                }
+                if let Some(list) = references_by_name.get_mut(&hit.target_full_name) {
+                    list.push(LiveReferenceItem {
+                        source_type: "indirect".to_string(),
                         sheet_name: dn.scope_sheet.clone(),
                         location: dn.short_name.clone(),
                         formula: dn.refers_to.clone(),
@@ -1407,7 +1955,9 @@ mod win_com {
                                     let body = &raw_f[1..];
                                     let hits =
                                         find_identifiers_in_formula(body, &names, Some(&ws_name));
-                                    if hits.is_empty() {
+                                    let indirect_hits =
+                                        find_indirect_refs_in_formula(body, &names, Some(&ws_name));
+                                    if hits.is_empty() && indirect_hits.is_empty() {
                                         continue;
                                     }
                                     let addr = format!(
@@ -1421,6 +1971,20 @@ mod win_com {
                                         {
                                             list.push(LiveReferenceItem {
                                                 source_type: "cell".to_string(),
+                                                sheet_name: Some(ws_name.clone()),
+                                                location: addr.clone(),
+                                                formula: body.to_string(),
+                                                match_start: hit.start,
+                                                match_end: hit.end,
+                                            });
+                                        }
+                                    }
+                                    for hit in indirect_hits {
+                                        if let Some(list) =
+                                            references_by_name.get_mut(&hit.target_full_name)
+                                        {
+                                            list.push(LiveReferenceItem {
+                                                source_type: "indirect".to_string(),
                                                 sheet_name: Some(ws_name.clone()),
                                                 location: addr.clone(),
                                                 formula: body.to_string(),
@@ -1501,6 +2065,22 @@ mod win_com {
                                     {
                                         list.push(LiveReferenceItem {
                                             source_type: "dataValidation".to_string(),
+                                            sheet_name: Some(ws_name.clone()),
+                                            location: area_addr.clone(),
+                                            formula: body.to_string(),
+                                            match_start: hit.start,
+                                            match_end: hit.end,
+                                        });
+                                    }
+                                }
+                                for hit in
+                                    find_indirect_refs_in_formula(body, &names, Some(&ws_name))
+                                {
+                                    if let Some(list) =
+                                        references_by_name.get_mut(&hit.target_full_name)
+                                    {
+                                        list.push(LiveReferenceItem {
+                                            source_type: "indirect".to_string(),
                                             sheet_name: Some(ws_name.clone()),
                                             location: area_addr.clone(),
                                             formula: body.to_string(),
@@ -2482,10 +3062,20 @@ mod tests {
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
+        struct IndirectCase {
+            label: String,
+            formula: String,
+            candidates: Vec<String>,
+            current_sheet: String,
+            expected_names: Vec<String>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct GoldenFixture {
             sheet_prefix_cases: Vec<SheetPrefixCase>,
             inline_expression_cases: Vec<InlineExprCase>,
             rewrite_cases: Vec<RewriteCase>,
+            indirect_cases: Vec<IndirectCase>,
         }
 
         let raw = include_str!("../../tests/fixtures/excel-formula-parity.json");
@@ -2530,6 +3120,29 @@ mod tests {
                 "rewrite count mismatch: {}",
                 c.label
             );
+        }
+
+        for c in &fixture.indirect_cases {
+            let candidates: Vec<LiveNameItem> = c
+                .candidates
+                .iter()
+                .map(|name| LiveNameItem {
+                    full_name: name.clone(),
+                    short_name: name.clone(),
+                    scope_sheet: None,
+                    refers_to: "Sheet1!$A$1".to_string(),
+                    hidden: false,
+                    comment: String::new(),
+                    is_built_in: false,
+                })
+                .collect();
+            let hits =
+                find_indirect_refs_in_formula(&c.formula, &candidates, Some(&c.current_sheet));
+            let mut matched: Vec<String> = hits.into_iter().map(|h| h.target_full_name).collect();
+            matched.sort();
+            let mut expected = c.expected_names.clone();
+            expected.sort();
+            assert_eq!(matched, expected, "indirect mismatch: {}", c.label);
         }
     }
 
