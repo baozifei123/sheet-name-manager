@@ -4,6 +4,8 @@ export * from './ooxmlZip';
 export * from './nameValidation';
 export * from './formulaTokenizer';
 export * from './ooxmlParser';
+export * from './ooxmlValueReader';
 export * from './ooxmlWriter';
+export * from './valueFormatter';
 export * from './ioFormat';
 export * from './docx';

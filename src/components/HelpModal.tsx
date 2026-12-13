@@ -161,6 +161,22 @@ export const HelpModal: React.FC<HelpModalProps> = ({
                     : 'Drop dozens of spreadsheets and documents (or scan a folder) to audit health scores, clean by rule in one click, and generate a Markdown/CSV audit report.'}
                 </p>
               </div>
+
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 space-y-1.5">
+                <div className="flex items-center gap-2 font-semibold text-indigo-900">
+                  <Bookmark className="h-4 w-4 text-indigo-600" />
+                  <span>
+                    {isZh
+                      ? '4. 底稿直填（Excel 定义名称 → Word 书签一键联动）'
+                      : '4. Direct Fill (Excel Defined Names → Word Bookmarks)'}
+                  </span>
+                </div>
+                <p>
+                  {isZh
+                    ? '支持「实时双窗口」与「离线双文件」双通道：按同名自动匹配或手工改绑，内置元/万元/亿元、千分位、括号负数、百分比与日期格式器，自动拦截 #REF!/空值并输出「旧值→新值」预览与勾稽审计单，映射支持保存为 .snm-map.json 跨年复用。'
+                    : 'Supports both Live Windows and Offline Files: auto-matches by name or custom mapping, formats numbers (10k/100M/thousands/percent/dates), blocks Excel error & empty values, previews Old → New diffs, exports reconciliation trails, and saves reusable .snm-map.json recipes.'}
+                </p>
+              </div>
             </>
           )}
 

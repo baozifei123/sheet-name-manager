@@ -3,12 +3,14 @@ import {
   OoxmlError,
   analyzeDocx,
   analyzeWorkbook,
+  readWorkbookNameValues,
   writeDocxChanges,
   writeWorkbookChanges,
   type DocxAnalysis,
   type DocxWritePlan,
   type DocxWriteResult,
   type WorkbookAnalysis,
+  type WorkbookNameValuesResult,
   type WritePlan,
   type WriteResult,
 } from '../core';
@@ -100,6 +102,16 @@ export function analyzeWorkbookAsync(
   return callWorker(
     { op: 'analyzeWorkbook', bytes, fileName, filePath },
     () => analyzeWorkbook(bytes, fileName, filePath),
+  );
+}
+
+export function readWorkbookNameValuesAsync(
+  bytes: Uint8Array,
+  fileName: string,
+): Promise<WorkbookNameValuesResult> {
+  return callWorker(
+    { op: 'readWorkbookNameValues', bytes, fileName },
+    () => readWorkbookNameValues(bytes, fileName),
   );
 }
 

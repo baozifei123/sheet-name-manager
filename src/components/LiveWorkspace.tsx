@@ -19,6 +19,8 @@ import {
   Wand2,
 } from 'lucide-react';
 import {
+  exportRowsToCsv,
+  exportRowsToJson,
   extractErrorTokens,
   extractExternalRefs,
   type DefinedNameDraft,
@@ -40,6 +42,7 @@ import {
   liveSaveWorkbook,
   liveScanReferences,
   liveSetNamesVisible,
+  saveTextFile,
   type LiveNameItem,
   type LiveReferenceItem,
   type LiveWorkbookInfo,
@@ -954,6 +957,71 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           >
             <Plus className="h-3.5 w-3.5" />
             {t.liveNewFromSelection}
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const csv = exportRowsToCsv(
+                  enrichedRows.map((r) => ({
+                    name: r.item.shortName,
+                    scopeName: r.scopeLabel,
+                    refersTo: r.item.refersTo,
+                    hidden: r.item.hidden,
+                    isBuiltIn: r.item.isBuiltIn,
+                    referenceCount: r.references?.length ?? 0,
+                    categories: r.categories,
+                    comment: r.item.comment,
+                  })),
+                );
+                const saved = await saveTextFile(
+                  csv,
+                  `${snapshot.workbook.name.replace(/\.[^.]+$/, '')}_live_names.csv`,
+                  'CSV',
+                  'csv',
+                );
+                if (saved) onToast(fmt(t.exportSavedToast, { file: saved }), 'success');
+              } catch (err) {
+                onToast(err instanceof Error ? err.message : String(err), 'error');
+              }
+            }}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            {t.exportCsv}
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const json = exportRowsToJson(
+                  snapshot.workbook.name,
+                  enrichedRows.map((r) => ({
+                    name: r.item.shortName,
+                    scopeName: r.scopeLabel,
+                    refersTo: r.item.refersTo,
+                    hidden: r.item.hidden,
+                    isBuiltIn: r.item.isBuiltIn,
+                    referenceCount: r.references?.length ?? 0,
+                    categories: r.categories,
+                    comment: r.item.comment,
+                  })),
+                );
+                const saved = await saveTextFile(
+                  json,
+                  `${snapshot.workbook.name.replace(/\.[^.]+$/, '')}_live_names.json`,
+                  'JSON',
+                  'json',
+                );
+                if (saved) onToast(fmt(t.exportSavedToast, { file: saved }), 'success');
+              } catch (err) {
+                onToast(err instanceof Error ? err.message : String(err), 'error');
+              }
+            }}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            {t.exportJson}
           </button>
         </div>
       </div>

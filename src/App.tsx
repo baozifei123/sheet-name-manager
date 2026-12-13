@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { PhysicalPosition, PhysicalSize, getCurrentWindow } from '@tauri-apps/api/window';
 import {
+  ArrowRightLeft,
   Bookmark,
   Clock,
   FileSpreadsheet,
@@ -26,6 +27,7 @@ import {
 } from './core';
 import { analyzeDocxAsync, analyzeWorkbookAsync } from './workers/ooxmlClient';
 import { BatchWorkspace, type BatchWorkbookItem } from './components/BatchWorkspace';
+import { CrossFillWorkspace } from './components/CrossFillWorkspace';
 import { HelpModal } from './components/HelpModal';
 import { LiveWordWorkspace } from './components/LiveWordWorkspace';
 import { LiveWorkspace } from './components/LiveWorkspace';
@@ -57,7 +59,7 @@ import {
 } from './platform/bridge';
 import { generateDemoDocxBytes, generateDemoWorkbookBytes } from './platform/demoWorkbook';
 
-type AppMode = 'live' | 'single' | 'batch';
+type AppMode = 'live' | 'single' | 'batch' | 'crossfill';
 type LiveHostKind = 'spreadsheet' | 'document';
 
 type SingleTarget =
@@ -617,6 +619,18 @@ export function App() {
               </span>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => setMode('crossfill')}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
+              mode === 'crossfill'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <ArrowRightLeft className="h-3.5 w-3.5" />
+            {t.modeCrossFill}
+          </button>
         </nav>
 
         {/* Right Controls */}
@@ -902,6 +916,16 @@ export function App() {
               }
             }}
             onUpdateItems={setBatchItems}
+            onToast={showToast}
+          />
+        </div>
+
+        {/* 4. Excel -> Word Direct Fill Workspace */}
+        <div className={mode === 'crossfill' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+          <CrossFillWorkspace
+            t={t}
+            locale={locale}
+            isActiveView={mode === 'crossfill'}
             onToast={showToast}
           />
         </div>

@@ -83,6 +83,29 @@ pub struct LiveInlineDeleteResult {
     pub skipped_array_formulas: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveNameValueItem {
+    pub id: String,
+    pub name: String,
+    pub scope_name: String,
+    pub refers_to: String,
+    pub kind: String,
+    pub numeric_value: Option<f64>,
+    pub raw_text: String,
+    pub display_text: String,
+    pub date1904: bool,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveWorkbookNameValuesResult {
+    pub file_name: String,
+    pub date1904: bool,
+    pub values: Vec<LiveNameValueItem>,
+}
+
 #[derive(Debug, Clone)]
 pub struct FormulaIdentifierHit {
     pub target_full_name: String,
@@ -2838,12 +2861,183 @@ mod win_com {
         let _ = call_method(&wb, "Save", vec![])?;
         Ok(())
     }
+
+    fn read_single_cell_range(
+        rng: &IDispatch,
+    ) -> (&'static str, Option<f64>, String, String, Option<String>) {
+        let cell_count = get_prop(rng, "CountLarge")
+            .or_else(|_| get_prop(rng, "Count"))
+            .ok()
+            .and_then(|v| v.as_i32())
+            .unwrap_or(1);
+        if cell_count > 1 {
+            return (
+                "multiCell",
+                None,
+                String::new(),
+                String::new(),
+                Some(format!(
+                    "Points to {cell_count} cells rather than a single cell"
+                )),
+            );
+        }
+        let val_var = get_prop(rng, "Value2").unwrap_or_else(|_| SafeVariant::empty());
+        let (kind, numeric_value, raw_text) = val_var.classify_excel_scalar();
+        let formatted_text = get_prop(rng, "Text")
+            .ok()
+            .and_then(|v| v.as_string())
+            .unwrap_or_default();
+        // Guard against Excel narrow-column overflow display "#####"
+        let text_is_overflow =
+            !formatted_text.is_empty() && formatted_text.chars().all(|c| c == '#');
+        let display_text = if !formatted_text.is_empty() && !text_is_overflow && kind != "error" {
+            formatted_text
+        } else {
+            raw_text.clone()
+        };
+        (kind, numeric_value, raw_text, display_text, None)
+    }
+
+    /// Read live calculated values (both formatted `.Text` and raw `.Value2`) for all Defined Names
+    /// in an open Excel / WPS workbook, supporting single-cell ranges, constants, and formula names.
+    pub fn read_name_values(
+        host_prog_id: &str,
+        workbook_name: &str,
+    ) -> Result<LiveWorkbookNameValuesResult, String> {
+        let _guard = ComGuard::init();
+        let (app, wb) = resolve_app_and_workbook(host_prog_id, workbook_name)?;
+
+        let file_name = get_prop(&wb, "Name")
+            .ok()
+            .and_then(|v| v.as_string())
+            .unwrap_or_else(|| workbook_name.to_string());
+        let date1904 = get_prop(&wb, "Date1904")
+            .ok()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        let mut sheets = Vec::new();
+        if let Some(ws_col) = get_prop(&wb, "Worksheets")
+            .ok()
+            .and_then(|v| v.as_dispatch())
+        {
+            let ws_count = get_prop(&ws_col, "Count")
+                .ok()
+                .and_then(|v| v.as_i32())
+                .unwrap_or(0);
+            for i in 1..=ws_count {
+                if let Some(ws) = get_indexed(&ws_col, "Item", vec![SafeVariant::from_i32(i)])
+                    .ok()
+                    .and_then(|v| v.as_dispatch())
+                {
+                    if let Some(s) = get_prop(&ws, "Name").ok().and_then(|v| v.as_string()) {
+                        sheets.push(s);
+                    }
+                }
+            }
+        }
+
+        let mut values = Vec::new();
+        if let Some(names_col) = get_prop(&wb, "Names").ok().and_then(|v| v.as_dispatch()) {
+            let count = get_prop(&names_col, "Count")
+                .ok()
+                .and_then(|v| v.as_i32())
+                .unwrap_or(0);
+            let mut cache = DispCache::new(&names_col);
+            for i in 1..=count {
+                let Some(n_obj) = cache
+                    .get_indexed("Item", vec![SafeVariant::from_i32(i)])
+                    .ok()
+                    .and_then(|v| v.as_dispatch())
+                else {
+                    continue;
+                };
+                let full_name = get_prop(&n_obj, "Name")
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .unwrap_or_default();
+                if full_name.is_empty() {
+                    continue;
+                }
+                let raw_refers = get_prop(&n_obj, "RefersTo")
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .unwrap_or_default();
+                let refers_to = raw_refers
+                    .strip_prefix('=')
+                    .unwrap_or(&raw_refers)
+                    .to_string();
+                let (scope_sheet, short_name) = split_com_name(&full_name, &sheets);
+                let scope_name = scope_sheet.unwrap_or_else(|| "Workbook".to_string());
+
+                let (kind, numeric_value, raw_text, display_text, note) = if let Some(rng) =
+                    get_prop(&n_obj, "RefersToRange")
+                        .ok()
+                        .and_then(|v| v.as_dispatch())
+                {
+                    read_single_cell_range(&rng)
+                } else if !raw_refers.is_empty() && !raw_refers.contains('[') {
+                    // Formula-based or constant defined name: evaluate via Application.Evaluate
+                    match call_method(&app, "Evaluate", vec![SafeVariant::from_str(&raw_refers)]) {
+                        Ok(eval_var) => {
+                            if let Some(eval_rng) = eval_var.as_dispatch() {
+                                read_single_cell_range(&eval_rng)
+                            } else {
+                                let (k, n, rt) = eval_var.classify_excel_scalar();
+                                let note = if k == "multiCell" {
+                                    Some("Evaluated formula returns an array/range".to_string())
+                                } else {
+                                    None
+                                };
+                                (k, n, rt.clone(), rt, note)
+                            }
+                        }
+                        Err(_) => (
+                            "unresolved",
+                            None,
+                            String::new(),
+                            String::new(),
+                            Some("Could not evaluate defined name formula".to_string()),
+                        ),
+                    }
+                } else {
+                    (
+                        "unresolved",
+                        None,
+                        String::new(),
+                        String::new(),
+                        Some("External or non-range reference".to_string()),
+                    )
+                };
+
+                values.push(LiveNameValueItem {
+                    id: full_name,
+                    name: short_name,
+                    scope_name,
+                    refers_to,
+                    kind: kind.to_string(),
+                    numeric_value,
+                    raw_text,
+                    display_text,
+                    date1904,
+                    note,
+                });
+            }
+        }
+
+        Ok(LiveWorkbookNameValuesResult {
+            file_name,
+            date1904,
+            values,
+        })
+    }
 }
 
 #[cfg(windows)]
 pub use win_com::{
     add_name, delete_names, edit_name, get_selection, get_workbook_snapshot, goto_cell, goto_name,
-    inline_delete_names, list_open_workbooks, save_workbook, scan_references, set_names_visible,
+    inline_delete_names, list_open_workbooks, read_name_values, save_workbook, scan_references,
+    set_names_visible,
 };
 
 #[cfg(not(windows))]
@@ -2914,6 +3108,10 @@ pub fn inline_delete_names(
 }
 #[cfg(not(windows))]
 pub fn save_workbook(_h: &str, _w: &str) -> Result<(), String> {
+    Err("Live Excel/WPS COM link is only available on Windows.".into())
+}
+#[cfg(not(windows))]
+pub fn read_name_values(_h: &str, _w: &str) -> Result<LiveWorkbookNameValuesResult, String> {
     Err("Live Excel/WPS COM link is only available on Windows.".into())
 }
 

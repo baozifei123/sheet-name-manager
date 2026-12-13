@@ -25,8 +25,8 @@ mod imp {
         SafeArrayGetUBound, DISPID_PROPERTYPUT,
     };
     use windows::Win32::System::Variant::{
-        VariantClear, VARIANT, VT_ARRAY, VT_BOOL, VT_BSTR, VT_DISPATCH, VT_EMPTY, VT_I4, VT_R8,
-        VT_VARIANT,
+        VariantClear, VARIANT, VT_ARRAY, VT_BOOL, VT_BSTR, VT_CY, VT_DATE, VT_DISPATCH, VT_EMPTY,
+        VT_ERROR, VT_I2, VT_I4, VT_NULL, VT_R4, VT_R8, VT_VARIANT,
     };
 
     const LOCALE_USER_DEFAULT: u32 = 0x0400;
@@ -135,6 +135,81 @@ mod imp {
                 } else {
                     None
                 }
+            }
+        }
+
+        /// Classify a scalar Excel VARIANT (from `Range.Value2` or `Application.Evaluate`)
+        /// into `(kind, numeric_value, raw_text)`.
+        pub fn classify_excel_scalar(&self) -> (&'static str, Option<f64>, String) {
+            unsafe {
+                let vt = self.0.Anonymous.Anonymous.vt;
+                if vt == VT_EMPTY || vt == VT_NULL {
+                    return ("empty", None, String::new());
+                }
+                if vt == VT_R8 || vt == VT_DATE {
+                    let v = self.0.Anonymous.Anonymous.Anonymous.dblVal;
+                    if v.is_finite() {
+                        return ("number", Some(v), v.to_string());
+                    }
+                    return ("error", None, "#NUM!".to_string());
+                }
+                if vt == VT_R4 {
+                    let v = self.0.Anonymous.Anonymous.Anonymous.fltVal as f64;
+                    if v.is_finite() {
+                        return ("number", Some(v), v.to_string());
+                    }
+                    return ("error", None, "#NUM!".to_string());
+                }
+                if vt == VT_I4 {
+                    let v = self.0.Anonymous.Anonymous.Anonymous.lVal;
+                    return ("number", Some(v as f64), v.to_string());
+                }
+                if vt == VT_I2 {
+                    let v = self.0.Anonymous.Anonymous.Anonymous.iVal;
+                    return ("number", Some(v as f64), v.to_string());
+                }
+                if vt == VT_CY {
+                    let cy = self.0.Anonymous.Anonymous.Anonymous.cyVal.int64;
+                    let v = (cy as f64) / 10_000.0;
+                    return ("number", Some(v), v.to_string());
+                }
+                if vt == VT_BOOL {
+                    let b: VARIANT_BOOL = self.0.Anonymous.Anonymous.Anonymous.boolVal;
+                    return (
+                        "boolean",
+                        None,
+                        if b.as_bool() {
+                            "TRUE".to_string()
+                        } else {
+                            "FALSE".to_string()
+                        },
+                    );
+                }
+                if vt == VT_BSTR {
+                    let s = self.0.Anonymous.Anonymous.Anonymous.bstrVal.to_string();
+                    if s.is_empty() {
+                        return ("empty", None, String::new());
+                    }
+                    return ("string", None, s);
+                }
+                if vt == VT_ERROR {
+                    let scode = self.0.Anonymous.Anonymous.Anonymous.scode as u32;
+                    let err_text = match scode {
+                        0x800A07D0 => "#NULL!",
+                        0x800A07D7 => "#DIV/0!",
+                        0x800A07DF => "#VALUE!",
+                        0x800A07E7 => "#REF!",
+                        0x800A07ED => "#NAME?",
+                        0x800A07F4 => "#NUM!",
+                        0x800A07FA => "#N/A",
+                        _ => "#ERROR!",
+                    };
+                    return ("error", None, err_text.to_string());
+                }
+                if (vt.0 & VT_ARRAY.0) != 0 {
+                    return ("multiCell", None, String::new());
+                }
+                ("unresolved", None, String::new())
             }
         }
 

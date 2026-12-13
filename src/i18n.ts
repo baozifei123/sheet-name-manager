@@ -318,6 +318,47 @@ export interface Translations {
   sharedCellsBadge: string;
   dangerDeleteSharedCells: string;
   dangerDeleteDynamicRef: string;
+  // v2.3 Batch 3 Cross-Fill Workspace
+  modeCrossFill: string;
+  crossFillChannelLive: string;
+  crossFillChannelOffline: string;
+  crossFillSourceExcel: string;
+  crossFillTargetWord: string;
+  crossFillPickExcel: string;
+  crossFillPickWord: string;
+  crossFillNoLiveExcel: string;
+  crossFillNoLiveWord: string;
+  crossFillAutoMatch: string;
+  crossFillBlockErrors: string;
+  crossFillBlockEmpty: string;
+  crossFillLoadRecipe: string;
+  crossFillSaveRecipe: string;
+  crossFillRecipeLoaded: string;
+  crossFillColBookmark: string;
+  crossFillColSource: string;
+  crossFillColRaw: string;
+  crossFillColFormatter: string;
+  crossFillColDiff: string;
+  crossFillColStatus: string;
+  crossFillUnmapped: string;
+  crossFillStatusReady: string;
+  crossFillStatusUnchanged: string;
+  crossFillStatusUnmatched: string;
+  crossFillStatusBlockedError: string;
+  crossFillStatusBlockedEmpty: string;
+  crossFillStatusBlockedUnavailable: string;
+  crossFillStatusBlockedReadonly: string;
+  crossFillRunLiveBtn: string;
+  crossFillRunOfflineBtn: string;
+  crossFillLiveDoneToast: string;
+  crossFillOfflineDoneToast: string;
+  crossFillAuditBanner: string;
+  crossFillExportAuditMd: string;
+  crossFillExportAuditCsv: string;
+  crossFillEmptyGuide: string;
+  crossFillFilterReady: string;
+  crossFillFilterBlocked: string;
+  crossFillFilterUnmatched: string;
 }
 
 const zh: Translations = {
@@ -635,6 +676,46 @@ const zh: Translations = {
   sharedCellsBadge: '共享公式 · 覆盖 {n} 单元格',
   dangerDeleteSharedCells: '上述引用包含共享/数组公式，实际将波及 {cells} 个单元格。',
   dangerDeleteDynamicRef: '包含 {n} 个疑似被 INDIRECT 动态引用的名称，删除会导致动态公式报 #REF! 错误。',
+  modeCrossFill: '底稿直填',
+  crossFillChannelLive: '实时双窗口（Excel/WPS → Word/WPS）',
+  crossFillChannelOffline: '离线双文件（.xlsx → .docx）',
+  crossFillSourceExcel: '来源表格（Excel / WPS）',
+  crossFillTargetWord: '目标文档（Word / WPS）',
+  crossFillPickExcel: '选择 .xlsx / .xlsm 底稿',
+  crossFillPickWord: '选择 .docx / .docm 报告',
+  crossFillNoLiveExcel: '未检测到打开的 Excel / WPS 表格',
+  crossFillNoLiveWord: '未检测到打开的 Word / WPS 文档',
+  crossFillAutoMatch: '同名自动匹配',
+  crossFillBlockErrors: '拦截错误值 (#REF! 等)',
+  crossFillBlockEmpty: '拦截空值',
+  crossFillLoadRecipe: '导入配方',
+  crossFillSaveRecipe: '保存配方',
+  crossFillRecipeLoaded: '已加载配方「{name}」（{n} 条映射）',
+  crossFillColBookmark: 'Word 书签',
+  crossFillColSource: '来源 Excel 名称',
+  crossFillColRaw: '原始值',
+  crossFillColFormatter: '财务格式器',
+  crossFillColDiff: '旧值 → 新值预览',
+  crossFillColStatus: '状态',
+  crossFillUnmapped: '（未绑定）',
+  crossFillStatusReady: '待写入',
+  crossFillStatusUnchanged: '无变化',
+  crossFillStatusUnmatched: '未匹配',
+  crossFillStatusBlockedError: '拦截·报错值',
+  crossFillStatusBlockedEmpty: '拦截·空值',
+  crossFillStatusBlockedUnavailable: '需用实时模式',
+  crossFillStatusBlockedReadonly: '跨结构锁定',
+  crossFillRunLiveBtn: '一键实时直填到 Word',
+  crossFillRunOfflineBtn: '生成填值后新 Word 文档',
+  crossFillLiveDoneToast: '已实时写入 {filled} 个书签（失败 {failed} 个），交叉引用域已刷新',
+  crossFillOfflineDoneToast: '已导出填值文档：{file}（写入 {filled} 处，同步刷新域）',
+  crossFillAuditBanner: '本次已完成 {applied} 项填值（跳过 {skipped} 项），可导出勾稽审计单留存底稿：',
+  crossFillExportAuditMd: '导出勾稽单 (MD)',
+  crossFillExportAuditCsv: '导出勾稽单 (CSV)',
+  crossFillEmptyGuide: '请选择来源 Excel 底稿与目标 Word 报告模板，系统将按同名自动匹配并生成「旧值 → 新值」差异预览。',
+  crossFillFilterReady: '待写入',
+  crossFillFilterBlocked: '已拦截',
+  crossFillFilterUnmatched: '未匹配',
 };
 
 const en: Translations = {
@@ -952,6 +1033,46 @@ const en: Translations = {
   sharedCellsBadge: 'Shared · {n} cells',
   dangerDeleteSharedCells: 'Includes shared/array formulas spanning {cells} actual cells.',
   dangerDeleteDynamicRef: 'Includes {n} name(s) potentially referenced dynamically by INDIRECT(...); deleting may break formulas with #REF!.',
+  modeCrossFill: 'Direct Fill',
+  crossFillChannelLive: 'Live Windows (Excel/WPS → Word/WPS)',
+  crossFillChannelOffline: 'Offline Files (.xlsx → .docx)',
+  crossFillSourceExcel: 'Source Workbook',
+  crossFillTargetWord: 'Target Document',
+  crossFillPickExcel: 'Choose .xlsx / .xlsm',
+  crossFillPickWord: 'Choose .docx / .docm',
+  crossFillNoLiveExcel: 'No open Excel / WPS workbooks detected',
+  crossFillNoLiveWord: 'No open Word / WPS documents detected',
+  crossFillAutoMatch: 'Auto-match by name',
+  crossFillBlockErrors: 'Block Excel errors (#REF!, etc.)',
+  crossFillBlockEmpty: 'Block empty values',
+  crossFillLoadRecipe: 'Load Recipe',
+  crossFillSaveRecipe: 'Save Recipe',
+  crossFillRecipeLoaded: 'Loaded recipe "{name}" ({n} mappings)',
+  crossFillColBookmark: 'Word Bookmark',
+  crossFillColSource: 'Source Excel Name',
+  crossFillColRaw: 'Raw Value',
+  crossFillColFormatter: 'Formatter',
+  crossFillColDiff: 'Old → New Preview',
+  crossFillColStatus: 'Status',
+  crossFillUnmapped: '(Unmapped)',
+  crossFillStatusReady: 'Ready',
+  crossFillStatusUnchanged: 'Unchanged',
+  crossFillStatusUnmatched: 'Unmatched',
+  crossFillStatusBlockedError: 'Blocked · Error',
+  crossFillStatusBlockedEmpty: 'Blocked · Empty',
+  crossFillStatusBlockedUnavailable: 'Use Live Mode',
+  crossFillStatusBlockedReadonly: 'Cross-Struct Locked',
+  crossFillRunLiveBtn: 'Fill Live into Word',
+  crossFillRunOfflineBtn: 'Export Filled Word Doc',
+  crossFillLiveDoneToast: 'Filled {filled} bookmark(s) live ({failed} failed); cross-reference fields refreshed',
+  crossFillOfflineDoneToast: 'Exported filled document: {file} ({filled} filled)',
+  crossFillAuditBanner: 'Completed {applied} fill(s) ({skipped} skipped). Export reconciliation trail:',
+  crossFillExportAuditMd: 'Export Trail (MD)',
+  crossFillExportAuditCsv: 'Export Trail (CSV)',
+  crossFillEmptyGuide: 'Select a source Excel workbook and target Word document to auto-match defined names to bookmarks with Old → New diff preview.',
+  crossFillFilterReady: 'Ready',
+  crossFillFilterBlocked: 'Blocked',
+  crossFillFilterUnmatched: 'Unmatched',
 };
 
 export const dictionaries: Record<Locale, Translations> = { zh, en };

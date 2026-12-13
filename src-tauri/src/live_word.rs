@@ -64,6 +64,30 @@ pub struct LiveWordEditResult {
     pub updated_refs: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveWordBookmarkFillInput {
+    pub name: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveWordBatchFillItemResult {
+    pub name: String,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveWordBatchFillResult {
+    pub filled_count: usize,
+    pub failed_count: usize,
+    pub updated_fields: bool,
+    pub results: Vec<LiveWordBatchFillItemResult>,
+}
+
 pub fn is_protected_bookmark(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.starts_with("_toc") || lower.starts_with("_ref") || lower.starts_with("_hlt")
@@ -1167,12 +1191,157 @@ mod win_word_com {
         let _ = call_method(&doc, "Save", vec![])?;
         Ok(())
     }
+
+    struct WordScreenGuard {
+        app: IDispatch,
+        prev: bool,
+    }
+
+    impl WordScreenGuard {
+        fn enter(app: &IDispatch) -> Self {
+            let prev = get_prop(app, "ScreenUpdating")
+                .ok()
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let _ = put_prop(app, "ScreenUpdating", SafeVariant::from_bool(false));
+            Self {
+                app: app.clone(),
+                prev,
+            }
+        }
+    }
+
+    impl Drop for WordScreenGuard {
+        fn drop(&mut self) {
+            let _ = put_prop(
+                &self.app,
+                "ScreenUpdating",
+                SafeVariant::from_bool(self.prev),
+            );
+        }
+    }
+
+    /// Batch-fill multiple bookmarks in an open Word / WPS document while preserving each bookmark
+    /// wrapper (`Range.Text = ...` + immediate `Bookmarks.Add`), then refresh all story-range fields once.
+    pub fn batch_fill_bookmarks(
+        host_prog_id: &str,
+        doc_name: &str,
+        fills: &[LiveWordBookmarkFillInput],
+    ) -> Result<LiveWordBatchFillResult, String> {
+        let _guard = ComGuard::init();
+        let (app, doc) = resolve_app_and_doc(host_prog_id, doc_name)?;
+        let _screen_guard = WordScreenGuard::enter(&app);
+
+        let bms = get_prop(&doc, "Bookmarks")?
+            .as_dispatch()
+            .ok_or("Bookmarks unavailable")?;
+        let _sh = ShowHiddenGuard::enter(&bms);
+
+        let mut filled_count = 0usize;
+        let mut failed_count = 0usize;
+        let mut results = Vec::with_capacity(fills.len());
+
+        for item in fills {
+            let bm_res = get_indexed(&bms, "Item", vec![SafeVariant::from_str(&item.name)])
+                .and_then(|v| {
+                    v.as_dispatch()
+                        .ok_or_else(|| format!("Bookmark not found: {}", item.name))
+                });
+            let bm = match bm_res {
+                Ok(b) => b,
+                Err(err) => {
+                    failed_count += 1;
+                    results.push(LiveWordBatchFillItemResult {
+                        name: item.name.clone(),
+                        ok: false,
+                        error: Some(err),
+                    });
+                    continue;
+                }
+            };
+            let rng_res = get_prop(&bm, "Range").and_then(|v| {
+                v.as_dispatch()
+                    .ok_or_else(|| "Bookmark.Range unavailable".to_string())
+            });
+            let rng = match rng_res {
+                Ok(r) => r,
+                Err(err) => {
+                    failed_count += 1;
+                    results.push(LiveWordBatchFillItemResult {
+                        name: item.name.clone(),
+                        ok: false,
+                        error: Some(err),
+                    });
+                    continue;
+                }
+            };
+            if let Err(err) = put_prop(&rng, "Text", SafeVariant::from_str(&item.text)) {
+                failed_count += 1;
+                results.push(LiveWordBatchFillItemResult {
+                    name: item.name.clone(),
+                    ok: false,
+                    error: Some(err),
+                });
+                continue;
+            }
+            if let Err(err) = call_method(
+                &bms,
+                "Add",
+                vec![
+                    SafeVariant::from_str(&item.name),
+                    SafeVariant::from_dispatch(&rng),
+                ],
+            ) {
+                failed_count += 1;
+                results.push(LiveWordBatchFillItemResult {
+                    name: item.name.clone(),
+                    ok: false,
+                    error: Some(err),
+                });
+                continue;
+            }
+            filled_count += 1;
+            results.push(LiveWordBatchFillItemResult {
+                name: item.name.clone(),
+                ok: true,
+                error: None,
+            });
+        }
+
+        let mut updated_fields = false;
+        if filled_count > 0 {
+            let stories = collect_all_story_ranges(&doc);
+            let containers: Vec<IDispatch> = if stories.is_empty() {
+                vec![doc.clone()]
+            } else {
+                stories
+            };
+            for container in &containers {
+                if let Some(fields) = get_prop(container, "Fields")
+                    .ok()
+                    .and_then(|v| v.as_dispatch())
+                {
+                    if call_method(&fields, "Update", vec![]).is_ok() {
+                        updated_fields = true;
+                    }
+                }
+            }
+        }
+
+        Ok(LiveWordBatchFillResult {
+            filled_count,
+            failed_count,
+            updated_fields,
+            results,
+        })
+    }
 }
 
 #[cfg(windows)]
 pub use win_word_com::{
-    add_bookmark_at_selection, delete_bookmarks, edit_bookmark, get_document_snapshot,
-    get_selection, goto_bookmark, goto_reference, list_open_documents, save_document,
+    add_bookmark_at_selection, batch_fill_bookmarks, delete_bookmarks, edit_bookmark,
+    get_document_snapshot, get_selection, goto_bookmark, goto_reference, list_open_documents,
+    save_document,
 };
 
 #[cfg(not(windows))]
@@ -1216,6 +1385,14 @@ pub fn delete_bookmarks(_h: &str, _d: &str, _n: &[String]) -> Result<usize, Stri
 }
 #[cfg(not(windows))]
 pub fn save_document(_h: &str, _d: &str) -> Result<(), String> {
+    Err("Live Word/WPS COM link is only available on Windows.".into())
+}
+#[cfg(not(windows))]
+pub fn batch_fill_bookmarks(
+    _h: &str,
+    _d: &str,
+    _f: &[LiveWordBookmarkFillInput],
+) -> Result<LiveWordBatchFillResult, String> {
     Err("Live Word/WPS COM link is only available on Windows.".into())
 }
 

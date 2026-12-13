@@ -3,6 +3,7 @@ import {
   OoxmlError,
   analyzeDocx,
   analyzeWorkbook,
+  readWorkbookNameValues,
   writeDocxChanges,
   writeWorkbookChanges,
   type DocxWritePlan,
@@ -11,6 +12,7 @@ import {
 
 type WorkerRequest =
   | { id: number; op: 'analyzeWorkbook'; bytes: Uint8Array; fileName: string; filePath?: string }
+  | { id: number; op: 'readWorkbookNameValues'; bytes: Uint8Array; fileName: string }
   | { id: number; op: 'writeWorkbookChanges'; bytes: Uint8Array; plan: WritePlan }
   | { id: number; op: 'analyzeDocx'; bytes: Uint8Array; fileName: string; filePath?: string }
   | { id: number; op: 'writeDocxChanges'; bytes: Uint8Array; plan: DocxWritePlan };
@@ -48,6 +50,11 @@ workerSelf.onmessage = (event: MessageEvent<WorkerRequest>) => {
   try {
     if (req.op === 'analyzeWorkbook') {
       const result = analyzeWorkbook(req.bytes, req.fileName, req.filePath);
+      workerSelf.postMessage({ id: req.id, ok: true, result });
+      return;
+    }
+    if (req.op === 'readWorkbookNameValues') {
+      const result = readWorkbookNameValues(req.bytes, req.fileName);
       workerSelf.postMessage({ id: req.id, ok: true, result });
       return;
     }

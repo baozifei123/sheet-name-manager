@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { openPath, openUrl } from '@tauri-apps/plugin-opener';
 import { zipSync } from 'fflate';
+import type { WorkbookNameValuesResult } from '../core';
 
 export interface LoadedFile {
   fileName: string;
@@ -660,6 +661,41 @@ export async function wordDeleteBookmarks(
   names: string[],
 ): Promise<number> {
   return invoke<number>('word_delete_bookmarks', { hostProgId, docName, names });
+}
+
+export interface LiveWordBatchFillItemResult {
+  name: string;
+  ok: boolean;
+  error: string | null;
+}
+
+export interface LiveWordBatchFillResult {
+  filledCount: number;
+  failedCount: number;
+  updatedFields: boolean;
+  results: LiveWordBatchFillItemResult[];
+}
+
+export async function liveReadNameValues(
+  hostProgId: string,
+  workbookName: string,
+): Promise<WorkbookNameValuesResult> {
+  return invoke<WorkbookNameValuesResult>('live_read_name_values', {
+    hostProgId,
+    workbookName,
+  });
+}
+
+export async function wordBatchFillBookmarks(
+  hostProgId: string,
+  docName: string,
+  fills: Array<{ name: string; text: string }>,
+): Promise<LiveWordBatchFillResult> {
+  return invoke<LiveWordBatchFillResult>('word_batch_fill_bookmarks', {
+    hostProgId,
+    docName,
+    fills,
+  });
 }
 
 export async function wordSaveDocument(hostProgId: string, docName: string): Promise<void> {

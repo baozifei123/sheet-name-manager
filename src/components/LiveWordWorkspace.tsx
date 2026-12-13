@@ -16,10 +16,15 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { DocxDiagnosticCategory } from '../core';
+import {
+  exportBookmarksToCsv,
+  exportBookmarksToJson,
+  type DocxDiagnosticCategory,
+} from '../core';
 import { fmt, type Translations } from '../i18n';
 import {
   isTauriRuntime,
+  saveTextFile,
   wordAddBookmarkAtSelection,
   wordDeleteBookmarks,
   wordEditBookmark,
@@ -634,6 +639,71 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
           >
             <Plus className="h-3.5 w-3.5" />
             {t.liveWordNewFromSelection}
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const csv = exportBookmarksToCsv(
+                  enriched.map((r) => ({
+                    name: r.bm.name,
+                    partLabel: r.bm.pageNumber ? `P.${r.bm.pageNumber}` : '-',
+                    text: r.bm.fullText,
+                    isTextEditable: true,
+                    isHidden: r.bm.isHidden,
+                    isProtected: r.bm.isProtected,
+                    referenceCount: r.refs.length,
+                    categories: r.categories,
+                  })),
+                );
+                const saved = await saveTextFile(
+                  csv,
+                  `${snapshot.document.name.replace(/\.[^.]+$/, '')}_live_bookmarks.csv`,
+                  'CSV',
+                  'csv',
+                );
+                if (saved) onToast(fmt(t.exportSavedToast, { file: saved }), 'success');
+              } catch (err) {
+                onToast(err instanceof Error ? err.message : String(err), 'error');
+              }
+            }}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            {t.exportCsv}
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const json = exportBookmarksToJson(
+                  snapshot.document.name,
+                  enriched.map((r) => ({
+                    name: r.bm.name,
+                    partLabel: r.bm.pageNumber ? `P.${r.bm.pageNumber}` : '-',
+                    text: r.bm.fullText,
+                    isTextEditable: true,
+                    isHidden: r.bm.isHidden,
+                    isProtected: r.bm.isProtected,
+                    referenceCount: r.refs.length,
+                    categories: r.categories,
+                  })),
+                );
+                const saved = await saveTextFile(
+                  json,
+                  `${snapshot.document.name.replace(/\.[^.]+$/, '')}_live_bookmarks.json`,
+                  'JSON',
+                  'json',
+                );
+                if (saved) onToast(fmt(t.exportSavedToast, { file: saved }), 'success');
+              } catch (err) {
+                onToast(err instanceof Error ? err.message : String(err), 'error');
+              }
+            }}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            {t.exportJson}
           </button>
         </div>
       </div>

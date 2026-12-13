@@ -11,9 +11,12 @@ use walkdir::WalkDir;
 
 use live_com::{
     LiveEditResult, LiveInlineDeleteResult, LiveReferenceScanResult, LiveSelectionInfo,
-    LiveWorkbookInfo, LiveWorkbookSnapshot,
+    LiveWorkbookInfo, LiveWorkbookNameValuesResult, LiveWorkbookSnapshot,
 };
-use live_word::{LiveWordDocInfo, LiveWordEditResult, LiveWordSelectionInfo, LiveWordSnapshot};
+use live_word::{
+    LiveWordBatchFillResult, LiveWordBookmarkFillInput, LiveWordDocInfo, LiveWordEditResult,
+    LiveWordSelectionInfo, LiveWordSnapshot,
+};
 
 const SUPPORTED_EXTS: &[&str] = &[
     "xlsx", "xlsm", "xltx", "xltm", "xls", "xlsb", "docx", "docm", "dotx", "dotm", "doc",
@@ -465,6 +468,14 @@ async fn live_save_workbook(host_prog_id: String, workbook_name: String) -> Resu
 }
 
 #[tauri::command]
+async fn live_read_name_values(
+    host_prog_id: String,
+    workbook_name: String,
+) -> Result<LiveWorkbookNameValuesResult, String> {
+    com_worker::run_on_sta(move || live_com::read_name_values(&host_prog_id, &workbook_name)).await
+}
+
+#[tauri::command]
 async fn word_list_documents() -> Result<Vec<LiveWordDocInfo>, String> {
     com_worker::run_on_sta(live_word::list_open_documents).await
 }
@@ -556,6 +567,18 @@ async fn word_save_document(host_prog_id: String, doc_name: String) -> Result<()
     com_worker::run_on_sta(move || live_word::save_document(&host_prog_id, &doc_name)).await
 }
 
+#[tauri::command]
+async fn word_batch_fill_bookmarks(
+    host_prog_id: String,
+    doc_name: String,
+    fills: Vec<LiveWordBookmarkFillInput>,
+) -> Result<LiveWordBatchFillResult, String> {
+    com_worker::run_on_sta(move || {
+        live_word::batch_fill_bookmarks(&host_prog_id, &doc_name, &fills)
+    })
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -581,6 +604,7 @@ pub fn run() {
             live_get_selection,
             live_inline_delete_names,
             live_save_workbook,
+            live_read_name_values,
             word_list_documents,
             word_get_snapshot,
             word_goto_bookmark,
@@ -589,7 +613,8 @@ pub fn run() {
             word_add_bookmark_at_selection,
             word_edit_bookmark,
             word_delete_bookmarks,
-            word_save_document
+            word_save_document,
+            word_batch_fill_bookmarks
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sheet Name Manager");
