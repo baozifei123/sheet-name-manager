@@ -23,8 +23,11 @@ export interface RecentFileEntry {
   openedAt: number;
 }
 
+export type ThemeMode = 'light' | 'dark';
+
 export interface UserPreferences {
   locale?: Locale;
+  theme?: ThemeMode;
   pinned: boolean;
   offlineOnly: boolean;
   createBackupOnOverwrite: boolean;

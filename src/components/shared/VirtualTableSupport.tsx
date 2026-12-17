@@ -44,17 +44,17 @@ export function SortableTh<K extends string>({
       <button
         type="button"
         onClick={() => onToggle(sortKey)}
-        className={`inline-flex items-center gap-1 w-full ${justify} hover:text-slate-900 transition-colors cursor-pointer`}
+        className={`inline-flex items-center gap-1 w-full ${justify} hover:text-ink transition-colors cursor-pointer`}
       >
         <span>{label}</span>
         {isActive ? (
           sort.dir === 'asc' ? (
-            <ArrowUp className="h-3 w-3 text-emerald-600 shrink-0" />
+            <ArrowUp className="h-3 w-3 text-accent-text shrink-0" />
           ) : (
-            <ArrowDown className="h-3 w-3 text-emerald-600 shrink-0" />
+            <ArrowDown className="h-3 w-3 text-accent-text shrink-0" />
           )
         ) : (
-          <ArrowUpDown className="h-3 w-3 text-slate-300 shrink-0" />
+          <ArrowUpDown className="h-3 w-3 text-ink-faint shrink-0" />
         )}
       </button>
     </th>

@@ -76,103 +76,108 @@ export const BookmarkEditModal: React.FC<BookmarkEditModalProps> = ({
       ariaLabel={mode === 'add' ? t.liveWordAddTitle : t.docxEditTitle}
       maxWidthClass="max-w-lg"
     >
-      <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
-          <h3 className="text-sm font-semibold text-slate-900">
-            {mode === 'add' ? t.liveWordAddTitle : t.docxEditTitle}
-          </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
-          >
-            <X className="h-4 w-4" />
-          </button>
+      <div className="flex items-center justify-between px-4 py-3 border-b border-hairline bg-subtle/60">
+        <h3 className="text-[13px] font-semibold text-ink">
+          {mode === 'add' ? t.liveWordAddTitle : t.docxEditTitle}
+        </h3>
+        <button type="button" onClick={onClose} className="aw-icon-btn" aria-label={t.close}>
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <form onSubmit={handleSubmit} className="p-4 space-y-3.5 overflow-y-auto">
+        {mode === 'add' && selectionPreview !== undefined && (
+          <div className="rounded-lg bg-subtle border border-hairline p-3 space-y-1">
+            <div className="text-[11px] font-medium text-ink-muted">
+              {t.liveWordSelectionPreview}
+            </div>
+            <div className="text-xs text-ink break-all">
+              {selectionPreview || t.docxEmptyAnchor}
+            </div>
+          </div>
+        )}
+
+        <div>
+          <label className="block text-xs font-medium text-ink-secondary mb-1.5">
+            {t.docxFieldBookmarkName}
+          </label>
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            autoFocus
+            className="aw-input w-full px-3 py-1.5 text-sm font-mono"
+            placeholder="e.g. ClientName_2026"
+          />
+          {errorMessage && (
+            <p
+              className="mt-1.5 flex items-center gap-1.5 text-xs"
+              style={{ color: 'var(--status-danger-text)' }}
+            >
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              <span>{errorMessage}</span>
+            </p>
+          )}
+          {isRenaming && validation.valid && (
+            <p
+              className="mt-1.5 flex items-start gap-1.5 rounded-md border px-2.5 py-1.5 text-xs"
+              style={{
+                backgroundColor: 'var(--status-warn-bg)',
+                borderColor: 'var(--status-warn-border)',
+                color: 'var(--status-warn-text)',
+              }}
+            >
+              <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+              <span>{t.docxRenameSyncNotice}</span>
+            </p>
+          )}
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {mode === 'add' && selectionPreview !== undefined && (
-            <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-1">
-              <div className="text-[11px] font-medium text-slate-500">
-                {t.liveWordSelectionPreview}
-              </div>
-              <div className="text-xs text-slate-800 break-all">
-                {selectionPreview || t.docxEmptyAnchor}
-              </div>
-            </div>
-          )}
-
+        {mode === 'edit' && (
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1.5">
-              {t.docxFieldBookmarkName}
+            <label className="block text-xs font-medium text-ink-secondary mb-1.5">
+              {t.docxFieldBookmarkText}
             </label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              autoFocus
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-              placeholder="e.g. ClientName_2026"
-            />
-            {errorMessage && (
-              <p className="mt-1.5 flex items-center gap-1.5 text-xs text-rose-600">
-                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                <span>{errorMessage}</span>
-              </p>
-            )}
-            {isRenaming && validation.valid && (
-              <p className="mt-1.5 flex items-start gap-1.5 rounded-md bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-xs text-amber-800">
-                <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                <span>{t.docxRenameSyncNotice}</span>
-              </p>
-            )}
-          </div>
-
-          {mode === 'edit' && (
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                {t.docxFieldBookmarkText}
-              </label>
-              {isTextEditable ? (
-                <>
-                  <textarea
-                    rows={4}
-                    value={text}
-                    onChange={(e) => setText(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                  />
-                  <p className="mt-1 text-[11px] text-slate-500">{t.docxTextFillHint}</p>
-                </>
-              ) : (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
-                  <div className="flex items-start gap-1.5 font-medium">
-                    <Lock className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                    <span>{t.docxCrossStructureReadonly}</span>
-                  </div>
-                  <pre className="rounded bg-white/80 p-2 text-[11px] text-slate-700 whitespace-pre-wrap max-h-28 overflow-auto border border-amber-200/70">
-                    {initialText || t.docxEmptyAnchor}
-                  </pre>
+            {isTextEditable ? (
+              <>
+                <textarea
+                  rows={4}
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  className="aw-input w-full px-3 py-2 text-xs"
+                />
+                <p className="mt-1 text-[11px] text-ink-muted">{t.docxTextFillHint}</p>
+              </>
+            ) : (
+              <div
+                className="rounded-lg border p-3 text-xs space-y-2"
+                style={{
+                  backgroundColor: 'var(--status-warn-bg)',
+                  borderColor: 'var(--status-warn-border)',
+                  color: 'var(--status-warn-text)',
+                }}
+              >
+                <div className="flex items-start gap-1.5 font-medium">
+                  <Lock className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>{t.docxCrossStructureReadonly}</span>
                 </div>
-              )}
-            </div>
-          )}
-
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-slate-200 bg-white px-4 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              {t.cancel}
-            </button>
-            <button
-              type="submit"
-              disabled={!validation.valid}
-              className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {t.save}
-            </button>
+                <pre className="rounded bg-surface/80 p-2 text-[11px] text-ink-secondary whitespace-pre-wrap max-h-28 overflow-auto border border-hairline">
+                  {initialText || t.docxEmptyAnchor}
+                </pre>
+              </div>
+            )}
           </div>
-        </form>
+        )}
+
+        <div className="flex items-center justify-end gap-2 pt-3 border-t border-hairline">
+          <button type="button" onClick={onClose} className="aw-btn">
+            {t.cancel}
+          </button>
+          <button type="submit" disabled={!validation.valid} className="aw-btn aw-btn-primary">
+            {t.save}
+          </button>
+        </div>
+      </form>
       </ModalShell>
   );
 };

@@ -11,11 +11,13 @@ import {
   Globe,
   HelpCircle,
   Layers,
+  Moon,
   Pin,
   PinOff,
   Radio,
   ShieldCheck,
   Sparkles,
+  Sun,
   UploadCloud,
   X,
 } from 'lucide-react';
@@ -27,6 +29,7 @@ import {
 } from './core';
 import { analyzeDocxAsync, analyzeWorkbookAsync } from './workers/ooxmlClient';
 import { BatchWorkspace, type BatchWorkbookItem } from './components/BatchWorkspace';
+import { ConfirmDialog } from './components/ConfirmDialog';
 import { CrossFillWorkspace } from './components/CrossFillWorkspace';
 import { HelpModal } from './components/HelpModal';
 import { LiveWordWorkspace } from './components/LiveWordWorkspace';
@@ -43,6 +46,7 @@ import {
   recordRecentFile,
   savePreferences,
   type RecentFileEntry,
+  type ThemeMode,
 } from './platform/preferences';
 import {
   getFileKind,
@@ -124,6 +128,12 @@ export function App() {
   );
   const t = dictionaries[locale];
 
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    const attr = typeof document !== 'undefined' ? document.documentElement.dataset.theme : null;
+    if (attr === 'dark' || attr === 'light') return attr;
+    return initialPrefs.current.theme ?? 'light';
+  });
+
   const [mode, setMode] = useState<AppMode>('single');
   const [liveHost, setLiveHost] = useState<LiveHostKind>('spreadsheet');
   const [pinned, setPinned] = useState<boolean>(() => initialPrefs.current.pinned);
@@ -134,6 +144,8 @@ export function App() {
     () => initialPrefs.current.recentFiles,
   );
   const [showHelp, setShowHelp] = useState(false);
+  const [showUnsavedCloseModal, setShowUnsavedCloseModal] = useState(false);
+  const forceClosingRef = useRef(false);
   const [singleTarget, setSingleTarget] = useState<SingleTarget | null>(null);
   const [singleDirty, setSingleDirty] = useState(false);
   const singleDirtyRef = useRef(false);
@@ -141,6 +153,16 @@ export function App() {
   const [batchItems, setBatchItems] = useState<BatchWorkbookItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem('snm_theme', theme);
+    } catch {
+      // Ignore storage access errors
+    }
+    savePreferences({ theme });
+  }, [theme]);
 
   useEffect(() => {
     singleDirtyRef.current = singleDirty;
@@ -264,7 +286,7 @@ export function App() {
   // Guard window close if offline single-file workspace has unsaved changes
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (!singleDirtyRef.current) return;
+      if (forceClosingRef.current || !singleDirtyRef.current) return;
       e.preventDefault();
       e.returnValue = '';
     };
@@ -275,11 +297,9 @@ export function App() {
       const win = getCurrentWindow();
       void win
         .onCloseRequested((event) => {
-          if (!singleDirtyRef.current) return;
-          const allow = window.confirm(t.unsavedCloseConfirm);
-          if (!allow) {
-            event.preventDefault();
-          }
+          if (forceClosingRef.current || !singleDirtyRef.current) return;
+          event.preventDefault();
+          setShowUnsavedCloseModal(true);
         })
         .then((fn) => {
           unlistenClose = fn;
@@ -291,7 +311,21 @@ export function App() {
       window.removeEventListener('beforeunload', handleBeforeUnload);
       unlistenClose?.();
     };
-  }, [t.unsavedCloseConfirm]);
+  }, []);
+
+  const handleConfirmDiscardAndClose = useCallback(async () => {
+    setShowUnsavedCloseModal(false);
+    forceClosingRef.current = true;
+    setSingleDirty(false);
+    singleDirtyRef.current = false;
+    if (isTauriRuntime()) {
+      try {
+        await getCurrentWindow().close();
+      } catch {
+        forceClosingRef.current = false;
+      }
+    }
+  }, []);
 
   // Auto-detect open Excel/WPS Spreadsheets OR Word/WPS Writer docs on desktop startup
   useEffect(() => {
@@ -546,7 +580,7 @@ export function App() {
 
   return (
     <div
-      className="h-full flex flex-col bg-slate-50"
+      className="h-full flex flex-col bg-canvas text-ink"
       onDragOver={(e) => {
         e.preventDefault();
         if (!isTauriRuntime()) setIsDragging(true);
@@ -556,100 +590,162 @@ export function App() {
       }}
       onDrop={handleHtmlDrop}
     >
-      {/* Top Title / Navigation Bar */}
-      <header className="shrink-0 h-13 bg-slate-900 text-white px-4 flex items-center justify-between gap-4 border-b border-slate-800">
-        <div className="flex items-center gap-3">
-          <div className="h-8 w-8 rounded-lg bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center">
-            <Bookmark className="h-4 w-4 text-emerald-400" />
+      {/* Unified Slim Precision Top Bar (46px) */}
+      <header className="shrink-0 h-[46px] bg-surface text-ink px-3.5 flex items-center justify-between gap-3 border-b border-hairline select-none">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="h-7 w-7 rounded-md bg-accent-soft border border-accent-border flex items-center justify-center shrink-0">
+            <Bookmark className="h-3.5 w-3.5 text-accent-text" />
           </div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-sm font-semibold tracking-tight">{t.appName}</h1>
-            <span className="rounded-full bg-emerald-500/15 border border-emerald-400/30 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-              {isTauriRuntime() ? t.desktopBadge : t.webBadge}
-            </span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h1 className="text-[13px] font-semibold tracking-tight text-ink truncate">
+              {t.appName}
+            </h1>
             <span
-              title="当前版本 / Current version"
-              className="rounded-full bg-slate-700/60 border border-slate-600 px-1.5 py-0.5 text-[10px] font-mono font-medium text-slate-300"
+              title={`${isTauriRuntime() ? t.desktopBadge : t.webBadge} · v${__APP_VERSION__}`}
+              className="hidden xl:inline-flex items-center rounded border border-hairline bg-subtle px-1.5 py-0 text-[10px] font-mono font-medium text-ink-muted shrink-0"
             >
               v{__APP_VERSION__}
             </span>
           </div>
         </div>
 
-        {/* 3-Mode Switcher */}
-        <nav className="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
-          <button
-            type="button"
-            onClick={() => setMode('live')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
-              mode === 'live'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <Radio className="h-3.5 w-3.5" />
-            {t.modeLive}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('single')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
-              mode === 'single'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5" />
-            {t.modeSingle}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('batch')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
-              mode === 'batch'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <Layers className="h-3.5 w-3.5" />
-            {t.modeBatch}
-            {batchItems.length > 0 && (
-              <span className="rounded-full bg-white/20 px-1.5 text-[10px] tabular-nums">
-                {batchItems.length}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('crossfill')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
-              mode === 'crossfill'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <ArrowRightLeft className="h-3.5 w-3.5" />
-            {t.modeCrossFill}
-          </button>
-        </nav>
-
-        {/* Right Controls */}
+        {/* Mode Switcher + Inline Live Host Switch */}
         <div className="flex items-center gap-2">
+          <nav
+            aria-label="Workspace modes"
+            className="inline-flex items-center rounded-lg bg-subtle p-0.5 border border-hairline"
+          >
+            <button
+              type="button"
+              onClick={() => setMode('live')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+                mode === 'live'
+                  ? 'bg-accent text-accent-fg shadow-2xs'
+                  : 'text-ink-secondary hover:text-ink hover:bg-hover/60'
+              }`}
+            >
+              <Radio className="h-3.5 w-3.5" />
+              {t.modeLive}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('single')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+                mode === 'single'
+                  ? 'bg-accent text-accent-fg shadow-2xs'
+                  : 'text-ink-secondary hover:text-ink hover:bg-hover/60'
+              }`}
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              {t.modeSingle}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('batch')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+                mode === 'batch'
+                  ? 'bg-accent text-accent-fg shadow-2xs'
+                  : 'text-ink-secondary hover:text-ink hover:bg-hover/60'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              {t.modeBatch}
+              {batchItems.length > 0 && (
+                <span
+                  className={`rounded-full px-1.5 text-[10px] tabular-nums ${
+                    mode === 'batch'
+                      ? 'bg-white/20 text-accent-fg'
+                      : 'bg-surface border border-hairline text-ink-muted'
+                  }`}
+                >
+                  {batchItems.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('crossfill')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+                mode === 'crossfill'
+                  ? 'bg-accent text-accent-fg shadow-2xs'
+                  : 'text-ink-secondary hover:text-ink hover:bg-hover/60'
+              }`}
+            >
+              <ArrowRightLeft className="h-3.5 w-3.5" />
+              {t.modeCrossFill}
+            </button>
+          </nav>
+
+          {/* Integrated Live Host Switcher (eliminates extra sub-bar row) */}
+          {mode === 'live' && (
+            <>
+              <div className="h-4 w-px bg-hairline shrink-0" />
+              <div
+                role="group"
+                aria-label="Live host type"
+                className="inline-flex items-center rounded-lg bg-subtle p-0.5 border border-hairline"
+              >
+                <button
+                  type="button"
+                  onClick={() => setLiveHost('spreadsheet')}
+                  title={t.liveHostSpreadsheets}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+                    liveHost === 'spreadsheet'
+                      ? 'bg-surface text-ink border border-hairline shadow-2xs'
+                      : 'text-ink-muted hover:text-ink border border-transparent'
+                  }`}
+                >
+                  <FileSpreadsheet
+                    className="h-3.5 w-3.5"
+                    style={{ color: 'var(--sheet-icon)' }}
+                  />
+                  {t.liveHostShortSheets}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLiveHost('document')}
+                  title={t.liveHostDocuments}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+                    liveHost === 'document'
+                      ? 'bg-surface text-ink border border-hairline shadow-2xs'
+                      : 'text-ink-muted hover:text-ink border border-transparent'
+                  }`}
+                >
+                  <FileText className="h-3.5 w-3.5" style={{ color: 'var(--doc-icon)' }} />
+                  {t.liveHostShortDocs}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Right Utility Controls */}
+        <div className="flex items-center gap-1.5">
           {isTauriRuntime() && (
             <button
               type="button"
               onClick={() => void handleTogglePin()}
               title={pinned ? t.unpinWindow : t.pinWindow}
-              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
-                pinned
-                  ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
-                  : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-              }`}
+              className={`aw-btn ${pinned ? 'aw-btn-soft' : ''}`}
             >
               {pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
-              {pinned ? t.unpinWindow : t.pinWindow}
+              <span className="hidden lg:inline">{pinned ? t.unpinWindow : t.pinWindow}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+            title={theme === 'light' ? t.themeDark : t.themeLight}
+            aria-label={theme === 'light' ? t.themeDark : t.themeLight}
+            className="aw-icon-btn border border-strong bg-surface"
+          >
+            {theme === 'light' ? (
+              <Moon className="h-3.5 w-3.5" />
+            ) : (
+              <Sun className="h-3.5 w-3.5" />
+            )}
+          </button>
 
           <button
             type="button"
@@ -659,14 +755,12 @@ export function App() {
                 ? fmt(t.updateAvailableBadge, { ver: updateInfo.latestVersion })
                 : t.helpBtn
             }
-            className="relative inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
+            className="aw-btn relative"
           >
-            <HelpCircle className="h-3.5 w-3.5 text-amber-400" />
-            {t.helpBtn}
+            <HelpCircle className="h-3.5 w-3.5 text-ink-muted" />
+            <span className="hidden sm:inline">{t.helpBtn}</span>
             {updateInfo?.status === 'update-available' && (
-              <span
-                className="ml-0.5 inline-flex items-center rounded-full bg-emerald-500/20 border border-emerald-400/50 px-1.5 py-0 text-[10px] font-medium text-emerald-300"
-              >
+              <span className="aw-badge aw-badge-ok ml-0.5 text-[10px]">
                 v{updateInfo.latestVersion}
               </span>
             )}
@@ -675,45 +769,18 @@ export function App() {
           <button
             type="button"
             onClick={() => setLocale((l) => (l === 'zh' ? 'en' : 'zh'))}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
+            className="aw-btn"
           >
-            <Globe className="h-3.5 w-3.5 text-emerald-400" />
-            {locale === 'zh' ? 'EN' : '中文'}
+            <Globe className="h-3.5 w-3.5 text-ink-muted" />
+            <span>{locale === 'zh' ? 'EN' : '中文'}</span>
           </button>
         </div>
       </header>
 
       {/* Main Content Area — keep workspaces mounted via CSS hidden so switching tabs never loses drafts or Live ref caches */}
       <main className="flex-1 min-h-0 relative overflow-hidden flex flex-col">
-        {/* 1. Live Link Workspace (Spreadsheets + Documents kept mounted) */}
+        {/* 1. Live Link Workspace (Spreadsheets + Documents kept mounted, host switched in header) */}
         <div className={mode === 'live' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
-          {/* Live Host Sub-Bar: Spreadsheets vs Documents */}
-          <div className="shrink-0 bg-slate-100 border-b border-slate-200 px-5 py-1.5 flex items-center gap-2 select-none">
-            <button
-              type="button"
-              onClick={() => setLiveHost('spreadsheet')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
-                liveHost === 'spreadsheet'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5" />
-              {t.liveHostSpreadsheets}
-            </button>
-            <button
-              type="button"
-              onClick={() => setLiveHost('document')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
-                liveHost === 'document'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              <FileText className="h-3.5 w-3.5" />
-              {t.liveHostDocuments}
-            </button>
-          </div>
           <div
             className={
               liveHost === 'spreadsheet' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'
@@ -777,67 +844,70 @@ export function App() {
               />
             )
           ) : (
-            <div className="h-full flex flex-col items-center justify-center p-8 overflow-y-auto">
-              <div className="w-full max-w-2xl rounded-2xl border-2 border-dashed border-slate-300 bg-white p-10 text-center shadow-xs hover:border-emerald-400 transition">
-                <div className="mx-auto h-14 w-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center mb-4">
-                  <UploadCloud className="h-7 w-7 text-emerald-600" />
-                </div>
-                <h2 className="text-base font-semibold text-slate-900">{t.dropTitle}</h2>
-                <p className="text-xs text-slate-500 mt-2 leading-relaxed">{t.dropSubtitle}</p>
+            <div className="h-full flex flex-col items-center justify-center p-6 overflow-y-auto">
+              <div className="w-full max-w-xl rounded-lg border border-hairline bg-surface p-6 shadow-xs">
+                <div className="rounded-md border border-hairline bg-inset/70 px-5 py-6 text-center hover:border-accent-border transition-colors">
+                  <div className="mx-auto h-10 w-10 rounded-lg bg-accent-soft border border-accent-border flex items-center justify-center mb-3">
+                    <UploadCloud className="h-5 w-5 text-accent-text" />
+                  </div>
+                  <h2 className="text-sm font-semibold text-ink">{t.dropTitle}</h2>
+                  <p className="text-xs text-ink-muted mt-1.5 leading-relaxed">{t.dropSubtitle}</p>
 
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleOpenSingle}
-                    className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700"
-                  >
-                    <FileSpreadsheet className="h-4 w-4" />
-                    {t.openFile}
-                  </button>
-                  {isTauriRuntime() && (
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setMode('live')}
-                      className="inline-flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                      onClick={handleOpenSingle}
+                      className="aw-btn aw-btn-primary h-8 px-3.5"
                     >
-                      <Radio className="h-4 w-4" />
-                      {t.modeLive}
+                      <FileSpreadsheet className="h-3.5 w-3.5" />
+                      {t.openFile}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleOpenFolder}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    <FolderOpen className="h-4 w-4" />
-                    {t.openFolder}
-                  </button>
-                </div>
+                    {isTauriRuntime() && (
+                      <button
+                        type="button"
+                        onClick={() => setMode('live')}
+                        className="aw-btn h-8 px-3"
+                      >
+                        <Radio className="h-3.5 w-3.5 text-accent-text" />
+                        {t.modeLive}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleOpenFolder}
+                      className="aw-btn h-8 px-3"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5 text-ink-muted" />
+                      {t.openFolder}
+                    </button>
+                  </div>
 
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleLoadDemoSheet()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    {t.loadDemoFile}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleLoadDemoDoc()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-900 hover:bg-blue-100"
-                  >
-                    <FileText className="h-3.5 w-3.5" />
-                    {t.loadDemoDocx}
-                  </button>
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleLoadDemoSheet()}
+                      className="aw-btn aw-btn-ghost text-[11px] h-7"
+                    >
+                      <Sparkles className="h-3 w-3 text-accent-text" />
+                      {t.loadDemoFile}
+                    </button>
+                    <span className="text-ink-faint text-[11px]">·</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleLoadDemoDoc()}
+                      className="aw-btn aw-btn-ghost text-[11px] h-7"
+                    >
+                      <FileText className="h-3 w-3" style={{ color: 'var(--doc-icon)' }} />
+                      {t.loadDemoDocx}
+                    </button>
+                  </div>
                 </div>
 
                 {isTauriRuntime() && recentFiles.length > 0 && (
-                  <div className="mt-6 pt-4 border-t border-slate-100 text-left">
+                  <div className="mt-4 pt-3.5 border-t border-hairline text-left">
                     <div className="flex items-center justify-between mb-2">
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
-                        <Clock className="h-3 w-3" />
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink-secondary">
+                        <Clock className="h-3 w-3 text-ink-muted" />
                         {t.recentFilesTitle}
                       </span>
                       <button
@@ -846,7 +916,7 @@ export function App() {
                           clearRecentFiles();
                           setRecentFiles([]);
                         }}
-                        className="text-[11px] text-slate-400 hover:text-slate-600"
+                        className="text-[11px] text-ink-muted hover:text-ink cursor-pointer"
                       >
                         {t.clearRecent}
                       </button>
@@ -858,12 +928,18 @@ export function App() {
                           type="button"
                           onClick={() => void handleOpenOfflineFromLive(rf.filePath)}
                           title={rf.filePath}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-700 hover:bg-emerald-50 hover:border-emerald-300 max-w-[260px]"
+                          className="inline-flex items-center gap-1.5 rounded-md border border-hairline bg-subtle/60 px-2.5 py-1 text-[11px] text-ink-secondary hover:bg-hover hover:border-strong max-w-[240px] cursor-pointer transition-colors"
                         >
                           {rf.kind === 'document' ? (
-                            <FileText className="h-3 w-3 text-blue-600 shrink-0" />
+                            <FileText
+                              className="h-3 w-3 shrink-0"
+                              style={{ color: 'var(--doc-icon)' }}
+                            />
                           ) : (
-                            <FileSpreadsheet className="h-3 w-3 text-emerald-600 shrink-0" />
+                            <FileSpreadsheet
+                              className="h-3 w-3 shrink-0"
+                              style={{ color: 'var(--sheet-icon)' }}
+                            />
                           )}
                           <span className="truncate">{rf.fileName}</span>
                         </button>
@@ -872,13 +948,20 @@ export function App() {
                   </div>
                 )}
 
-                <div className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-400">
-                  <span>{t.supportedFormats}</span>
-                  <span>·</span>
-                  <span className="inline-flex items-center gap-1 text-emerald-700">
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    {t.privacyNote}
-                  </span>
+                <div className="mt-4 pt-3 border-t border-hairline flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>{t.supportedFormats}</span>
+                    <span className="text-ink-faint">·</span>
+                    <span className="inline-flex items-center gap-1 text-accent-text">
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      {t.privacyNote}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[10.5px]">
+                    <kbd className="aw-kbd">Ctrl+F</kbd>
+                    <kbd className="aw-kbd">Ctrl+S</kbd>
+                    <kbd className="aw-kbd">F5</kbd>
+                  </div>
                 </div>
               </div>
             </div>
@@ -932,14 +1015,31 @@ export function App() {
 
         {/* Drag Overlay */}
         {isDragging && (
-          <div className="absolute inset-0 z-40 bg-emerald-950/60 backdrop-blur-[2px] flex items-center justify-center pointer-events-none">
-            <div className="rounded-2xl bg-white px-8 py-6 shadow-2xl border-2 border-emerald-500 text-center">
-              <UploadCloud className="h-10 w-10 text-emerald-600 mx-auto mb-2" />
-              <p className="text-sm font-semibold text-slate-900">{t.dropOverlay}</p>
+          <div
+            className="absolute inset-0 z-40 backdrop-blur-[2px] flex items-center justify-center pointer-events-none"
+            style={{ backgroundColor: 'var(--backdrop)' }}
+          >
+            <div className="rounded-lg bg-surface px-7 py-5 border border-accent text-center" style={{ boxShadow: 'var(--shadow-modal)' }}>
+              <UploadCloud className="h-8 w-8 text-accent-text mx-auto mb-2" />
+              <p className="text-sm font-semibold text-ink">{t.dropOverlay}</p>
             </div>
           </div>
         )}
       </main>
+
+      {/* Unsaved Changes Window Close Modal (replaces native window.confirm) */}
+      {showUnsavedCloseModal && (
+        <ConfirmDialog
+          t={t}
+          title={t.unsavedCloseTitle}
+          tone="danger"
+          confirmLabel={t.unsavedCloseDiscardBtn}
+          onCancel={() => setShowUnsavedCloseModal(false)}
+          onConfirm={() => void handleConfirmDiscardAndClose()}
+        >
+          <p className="leading-relaxed text-ink-secondary">{t.unsavedCloseConfirm}</p>
+        </ConfirmDialog>
+      )}
 
       {/* Help / Quick Start Guide Modal */}
       {showHelp && (
@@ -961,27 +1061,36 @@ export function App() {
       {toast && (
         <div
           role="status"
-          className={`fixed bottom-4 right-4 z-50 max-w-md rounded-xl px-4 py-3 text-xs font-medium shadow-xl border flex items-start gap-2.5 select-text ${
-            toast.tone === 'success'
-              ? 'bg-emerald-900 text-white border-emerald-700'
-              : toast.tone === 'error'
-                ? 'bg-rose-900 text-white border-rose-700'
-                : 'bg-slate-900 text-white border-slate-700'
-          }`}
+          style={{
+            boxShadow: 'var(--shadow-modal)',
+            backgroundColor:
+              toast.tone === 'error'
+                ? 'var(--status-danger-dot)'
+                : toast.tone === 'success'
+                  ? 'var(--accent)'
+                  : 'var(--bg-code)',
+            borderColor:
+              toast.tone === 'error'
+                ? 'var(--status-danger-border)'
+                : toast.tone === 'success'
+                  ? 'var(--accent-border)'
+                  : 'var(--border-strong)',
+          }}
+          className="fixed bottom-4 right-4 z-50 max-w-md rounded-lg px-3.5 py-2.5 text-xs font-medium text-white border flex items-start gap-2 select-text"
         >
           <span className="flex-1 break-words leading-relaxed">{toast.message}</span>
           {toast.tone === 'error' && (
             <CopyButton
               text={toast.message}
               title={t.copyText}
-              className="text-rose-200 hover:text-white hover:bg-rose-800 shrink-0"
+              className="!text-white/80 hover:!text-white hover:!bg-white/15 shrink-0"
             />
           )}
           <button
             type="button"
             onClick={() => setToast(null)}
             aria-label={t.close}
-            className="rounded p-0.5 text-white/70 hover:text-white hover:bg-white/10 shrink-0"
+            className="rounded p-0.5 text-white/75 hover:text-white hover:bg-white/15 shrink-0 cursor-pointer"
           >
             <X className="h-3.5 w-3.5" />
           </button>

@@ -605,59 +605,39 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
     switch (row.status) {
       case 'ready':
         return (
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 text-[10px] font-medium">
+          <span className="aw-badge aw-badge-ok">
             <CheckCircle2 className="h-3 w-3" />
             {t.crossFillStatusReady}
           </span>
         );
       case 'unchanged':
-        return (
-          <span className="rounded-full bg-slate-100 text-slate-600 px-2 py-0.5 text-[10px] font-medium">
-            {t.crossFillStatusUnchanged}
-          </span>
-        );
+        return <span className="aw-badge aw-badge-neutral">{t.crossFillStatusUnchanged}</span>;
       case 'unmatched':
-        return (
-          <span className="rounded-full bg-slate-100 text-slate-400 px-2 py-0.5 text-[10px] font-medium">
-            {t.crossFillStatusUnmatched}
-          </span>
-        );
+        return <span className="aw-badge aw-badge-neutral opacity-75">{t.crossFillStatusUnmatched}</span>;
       case 'blocked-error':
         return (
-          <span
-            title={row.reason}
-            className="inline-flex items-center gap-1 rounded-full bg-rose-100 text-rose-700 px-2 py-0.5 text-[10px] font-medium"
-          >
+          <span title={row.reason} className="aw-badge aw-badge-danger">
             <AlertTriangle className="h-3 w-3" />
             {t.crossFillStatusBlockedError}
           </span>
         );
       case 'blocked-empty':
         return (
-          <span
-            title={row.reason}
-            className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-medium"
-          >
+          <span title={row.reason} className="aw-badge aw-badge-warn">
             <AlertTriangle className="h-3 w-3" />
             {t.crossFillStatusBlockedEmpty}
           </span>
         );
       case 'blocked-unavailable':
         return (
-          <span
-            title={row.reason}
-            className="inline-flex items-center gap-1 rounded-full bg-orange-100 text-orange-800 px-2 py-0.5 text-[10px] font-medium"
-          >
+          <span title={row.reason} className="aw-badge aw-badge-orange">
             <AlertTriangle className="h-3 w-3" />
             {t.crossFillStatusBlockedUnavailable}
           </span>
         );
       case 'blocked-readonly':
         return (
-          <span
-            title={row.reason}
-            className="inline-flex items-center gap-1 rounded-full bg-indigo-100 text-indigo-700 px-2 py-0.5 text-[10px] font-medium"
-          >
+          <span title={row.reason} className="aw-badge aw-badge-info">
             <Lock className="h-3 w-3" />
             {t.crossFillStatusBlockedReadonly}
           </span>
@@ -671,19 +651,19 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
       : Boolean(offlineExcelFile && offlineDocFile);
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-slate-50">
-      {/* Top Channel Selector + Source/Target Picker Bar */}
-      <div className="shrink-0 bg-white border-b border-slate-200 px-5 py-3 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
+    <div className="flex flex-col h-full min-h-0 bg-canvas">
+      {/* Compact Channel Selector + Source/Target Picker Bar */}
+      <div className="shrink-0 bg-surface border-b border-hairline px-4 py-2 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex rounded-lg bg-subtle p-0.5 border border-hairline">
             {isTauriRuntime() && (
               <button
                 type="button"
                 onClick={() => setChannel('live')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
                   channel === 'live'
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-accent text-accent-fg shadow-2xs'
+                    : 'text-ink-secondary hover:text-ink'
                 }`}
               >
                 <Radio className="h-3.5 w-3.5" />
@@ -693,10 +673,10 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => setChannel('offline')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
                 channel === 'offline'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-accent text-accent-fg shadow-2xs'
+                  : 'text-ink-secondary hover:text-ink'
               }`}
             >
               <FolderUp className="h-3.5 w-3.5" />
@@ -704,9 +684,9 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            <label className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">
-              <Upload className="h-3.5 w-3.5" />
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <label className="aw-btn cursor-pointer">
+              <Upload className="h-3.5 w-3.5 text-ink-muted" />
               <span>{t.crossFillLoadRecipe}</span>
               <input
                 type="file"
@@ -724,9 +704,9 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
               type="button"
               disabled={previewRows.length === 0}
               onClick={() => void handleSaveRecipe()}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              className="aw-btn"
             >
-              <Save className="h-3.5 w-3.5" />
+              <Save className="h-3.5 w-3.5 text-ink-muted" />
               {t.crossFillSaveRecipe}
             </button>
 
@@ -734,7 +714,7 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
               type="button"
               disabled={!hasBothEndpoints || counts.selected === 0 || running}
               onClick={() => void handleExecuteFill()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="aw-btn aw-btn-primary"
             >
               {channel === 'live' ? (
                 <Play className="h-3.5 w-3.5" />
@@ -748,12 +728,15 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
         </div>
 
         {/* Source Excel -> Target Word Selectors */}
-        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           {channel === 'live' ? (
             <>
-              <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-                <FileSpreadsheet className="h-4 w-4 text-emerald-600 shrink-0" />
-                <span className="text-slate-500 shrink-0">{t.crossFillSourceExcel}:</span>
+              <div className="flex items-center gap-1.5 flex-1 min-w-[220px]">
+                <FileSpreadsheet
+                  className="h-4 w-4 shrink-0"
+                  style={{ color: 'var(--sheet-icon)' }}
+                />
+                <span className="text-ink-muted shrink-0">{t.crossFillSourceExcel}:</span>
                 <select
                   value={selectedWbKey}
                   onChange={(e) => {
@@ -762,7 +745,7 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
                     const wb = liveWbs.find((w) => makeWbKey(w) === key);
                     if (wb) void loadLiveExcel(wb);
                   }}
-                  className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900"
+                  className="aw-select h-[28px] flex-1 min-w-0 px-2 font-medium"
                 >
                   {liveWbs.length === 0 ? (
                     <option value="">{t.crossFillNoLiveExcel}</option>
@@ -776,11 +759,11 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
                 </select>
               </div>
 
-              <ArrowRight className="h-4 w-4 text-slate-400 shrink-0" />
+              <ArrowRight className="h-4 w-4 text-ink-faint shrink-0" />
 
-              <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-                <FileText className="h-4 w-4 text-blue-600 shrink-0" />
-                <span className="text-slate-500 shrink-0">{t.crossFillTargetWord}:</span>
+              <div className="flex items-center gap-1.5 flex-1 min-w-[220px]">
+                <FileText className="h-4 w-4 shrink-0" style={{ color: 'var(--doc-icon)' }} />
+                <span className="text-ink-muted shrink-0">{t.crossFillTargetWord}:</span>
                 <select
                   value={selectedDocKey}
                   onChange={(e) => {
@@ -789,7 +772,7 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
                     const doc = liveDocs.find((d) => makeDocKey(d) === key);
                     if (doc) void loadLiveWord(doc);
                   }}
-                  className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900"
+                  className="aw-select h-[28px] flex-1 min-w-0 px-2 font-medium"
                 >
                   {liveDocs.length === 0 ? (
                     <option value="">{t.crossFillNoLiveWord}</option>
@@ -807,9 +790,9 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
                 type="button"
                 disabled={loading}
                 onClick={() => void refreshLiveHosts()}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                className="aw-btn"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`h-3.5 w-3.5 text-ink-muted ${loading ? 'animate-spin' : ''}`} />
                 {t.liveRefresh}
               </button>
             </>
@@ -818,35 +801,38 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => void handlePickOfflineExcel()}
-                className="flex-1 min-w-[220px] inline-flex items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-emerald-50/50 px-3 py-1.5 text-xs font-medium text-emerald-900 hover:bg-emerald-50"
+                className="aw-btn flex-1 min-w-[220px] justify-between h-[30px]"
               >
                 <span className="inline-flex items-center gap-1.5 truncate">
-                  <FileSpreadsheet className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <FileSpreadsheet
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: 'var(--sheet-icon)' }}
+                  />
                   <span className="truncate">
                     {offlineExcelFile
                       ? `${offlineExcelFile.fileName} (${offlineExcelFile.values.length})`
                       : t.crossFillPickExcel}
                   </span>
                 </span>
-                <Upload className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                <Upload className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
               </button>
 
-              <ArrowRight className="h-4 w-4 text-slate-400 shrink-0" />
+              <ArrowRight className="h-4 w-4 text-ink-faint shrink-0" />
 
               <button
                 type="button"
                 onClick={() => void handlePickOfflineWord()}
-                className="flex-1 min-w-[220px] inline-flex items-center justify-between gap-2 rounded-lg border border-blue-300 bg-blue-50/50 px-3 py-1.5 text-xs font-medium text-blue-900 hover:bg-blue-50"
+                className="aw-btn flex-1 min-w-[220px] justify-between h-[30px]"
               >
                 <span className="inline-flex items-center gap-1.5 truncate">
-                  <FileText className="h-4 w-4 text-blue-600 shrink-0" />
+                  <FileText className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--doc-icon)' }} />
                   <span className="truncate">
                     {offlineDocFile
                       ? `${offlineDocFile.fileName} (${offlineDocFile.analysis.bookmarks.length})`
                       : t.crossFillPickWord}
                   </span>
                 </span>
-                <Upload className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                <Upload className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
               </button>
             </>
           )}
@@ -855,9 +841,16 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
 
       {/* Audit Trail Banner after execution */}
       {lastAudit && (
-        <div className="shrink-0 bg-emerald-50 border-b border-emerald-200 px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950">
+        <div
+          className="shrink-0 border-b px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+          style={{
+            backgroundColor: 'var(--status-ok-bg)',
+            borderColor: 'var(--status-ok-border)',
+            color: 'var(--status-ok-text)',
+          }}
+        >
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
             <span>
               {fmt(t.crossFillAuditBanner, {
                 applied: lastAudit.entries.filter((e) => e.outcome === 'applied').length,
@@ -865,18 +858,18 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
               })}
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => void handleExportAudit('md')}
-              className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-medium text-emerald-800 hover:bg-emerald-100"
+              className="aw-btn h-6 text-[11px]"
             >
               {t.crossFillExportAuditMd}
             </button>
             <button
               type="button"
               onClick={() => void handleExportAudit('csv')}
-              className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-medium text-emerald-800 hover:bg-emerald-100"
+              className="aw-btn h-6 text-[11px]"
             >
               {t.crossFillExportAuditCsv}
             </button>
@@ -885,8 +878,8 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
       )}
 
       {/* Safety Options + Filter Pills + Search */}
-      <div className="shrink-0 bg-slate-50/90 border-b border-slate-200 px-5 py-2 flex flex-wrap items-center justify-between gap-2.5 text-xs">
-        <div className="flex items-center gap-1.5 flex-wrap">
+      <div className="shrink-0 bg-subtle/70 border-b border-hairline px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-1 flex-wrap">
           {(
             [
               ['all', t.filterAll, counts.all],
@@ -899,77 +892,77 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
               key={k}
               type="button"
               onClick={() => setRowFilter(k)}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium border transition ${
+              className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-medium border transition cursor-pointer ${
                 rowFilter === k
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                  ? 'bg-accent-soft text-accent-text border-accent-border'
+                  : 'bg-surface text-ink-secondary border-hairline hover:border-strong hover:text-ink'
               }`}
             >
               <span>{label}</span>
-              <span className={rowFilter === k ? 'text-slate-300' : 'text-slate-400'}>{cnt}</span>
+              <span className="text-[11px] tabular-nums text-ink-muted">{cnt}</span>
             </button>
           ))}
         </div>
 
         <div className="flex items-center gap-3 flex-wrap">
-          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-ink-secondary">
             <input
               type="checkbox"
               checked={options.autoMatchByName}
               onChange={(e) => setOptions((o) => ({ ...o, autoMatchByName: e.target.checked }))}
-              className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"
+              className="h-3.5 w-3.5 rounded"
             />
             <span>{t.crossFillAutoMatch}</span>
           </label>
-          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-ink-secondary">
             <input
               type="checkbox"
               checked={options.blockErrorValues}
               onChange={(e) => setOptions((o) => ({ ...o, blockErrorValues: e.target.checked }))}
-              className="h-3.5 w-3.5 rounded border-slate-300 text-rose-600"
+              className="h-3.5 w-3.5 rounded"
             />
             <span>{t.crossFillBlockErrors}</span>
           </label>
-          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-ink-secondary">
             <input
               type="checkbox"
               checked={options.blockEmptyValues}
               onChange={(e) => setOptions((o) => ({ ...o, blockEmptyValues: e.target.checked }))}
-              className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600"
+              className="h-3.5 w-3.5 rounded"
             />
             <span>{t.crossFillBlockEmpty}</span>
           </label>
 
           <div className="relative">
-            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Search className="h-3.5 w-3.5 text-ink-faint absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.docxSearchPlaceholder}
-              className="w-48 rounded-lg border border-slate-200 bg-white pl-8 pr-3 py-1 text-xs focus:border-emerald-500 focus:outline-none"
+              className="aw-input h-[28px] w-48 pl-8 pr-2.5"
             />
           </div>
         </div>
       </div>
 
       {/* Main Mapping & Diff Preview Table */}
-      <div ref={tableScrollRef} className="flex-1 min-h-0 overflow-auto bg-white">
+      <div ref={tableScrollRef} className="flex-1 min-h-0 overflow-auto bg-surface">
         {!hasBothEndpoints ? (
-          <div className="h-full flex items-center justify-center p-10">
-            <div className="max-w-lg text-center space-y-3">
-              <div className="mx-auto h-14 w-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center">
-                <ArrowRightLeft className="h-7 w-7 text-emerald-600" />
+          <div className="h-full flex items-center justify-center p-6 bg-canvas">
+            <div className="max-w-md w-full rounded-lg border border-hairline bg-surface p-6 text-center space-y-2.5 shadow-xs">
+              <div className="mx-auto h-10 w-10 rounded-lg bg-accent-soft border border-accent-border flex items-center justify-center">
+                <ArrowRightLeft className="h-5 w-5 text-accent-text" />
               </div>
-              <h3 className="text-sm font-semibold text-slate-900">{t.modeCrossFill}</h3>
-              <p className="text-xs text-slate-500 leading-relaxed">{t.crossFillEmptyGuide}</p>
+              <h3 className="text-sm font-semibold text-ink">{t.modeCrossFill}</h3>
+              <p className="text-xs text-ink-muted leading-relaxed">{t.crossFillEmptyGuide}</p>
             </div>
           </div>
         ) : (
           <table className="w-full text-left border-collapse">
-            <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
+            <thead className="sticky top-0 z-10 bg-subtle border-b border-hairline text-[11px] font-semibold text-ink-muted uppercase tracking-wider">
               <tr>
-                <th className="w-9 px-3 py-2.5">
+                <th className="w-9 px-3 py-2">
                   <input
                     type="checkbox"
                     checked={
@@ -988,21 +981,21 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
                         return next;
                       });
                     }}
-                    className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"
+                    className="h-3.5 w-3.5 rounded"
                   />
                 </th>
-                <th className="px-3 py-2.5 w-44">{t.crossFillColBookmark}</th>
-                <th className="px-3 py-2.5 w-52">{t.crossFillColSource}</th>
-                <th className="px-3 py-2.5 w-36">{t.crossFillColRaw}</th>
-                <th className="px-3 py-2.5 w-48">{t.crossFillColFormatter}</th>
-                <th className="px-3 py-2.5">{t.crossFillColDiff}</th>
-                <th className="px-3 py-2.5 w-32">{t.crossFillColStatus}</th>
+                <th className="px-3 py-2 w-44">{t.crossFillColBookmark}</th>
+                <th className="px-3 py-2 w-52">{t.crossFillColSource}</th>
+                <th className="px-3 py-2 w-36">{t.crossFillColRaw}</th>
+                <th className="px-3 py-2 w-48">{t.crossFillColFormatter}</th>
+                <th className="px-3 py-2">{t.crossFillColDiff}</th>
+                <th className="px-3 py-2 w-32">{t.crossFillColStatus}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
+            <tbody className="divide-y divide-border-subtle text-xs">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-16 text-center text-slate-400">
+                  <td colSpan={7} className="py-16 text-center text-ink-faint">
                     {t.docxNoMatchingBookmarks}
                   </td>
                 </tr>
@@ -1021,7 +1014,7 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
                     return (
                       <tr
                         key={row.bookmarkName}
-                        className={checked ? 'bg-emerald-50/40' : 'hover:bg-slate-50/70'}
+                        className={checked ? 'bg-active/60' : 'hover:bg-subtle/50'}
                       >
                         <td className="px-3 py-2">
                           <input
@@ -1036,14 +1029,14 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
                                 return next;
                               });
                             }}
-                            className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600 disabled:opacity-35"
+                            className="h-3.5 w-3.5 rounded disabled:opacity-35"
                           />
                         </td>
                         <td className="px-3 py-2">
-                          <div className="font-mono font-medium text-slate-900 truncate max-w-[170px] select-text">
+                          <div className="font-mono font-medium text-ink truncate max-w-[170px] select-text">
                             {row.bookmarkName}
                           </div>
-                          <div className="text-[10px] text-slate-400">{row.locationLabel}</div>
+                          <div className="text-[10px] text-ink-faint">{row.locationLabel}</div>
                         </td>
                         <td className="px-3 py-2">
                           <select
@@ -1053,7 +1046,7 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
                                 sourceName: e.target.value || null,
                               })
                             }
-                            className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs font-mono text-slate-800 focus:border-emerald-500 focus:outline-none"
+                            className="aw-select w-full px-2 py-1 text-xs font-mono"
                           >
                             <option value="">{t.crossFillUnmapped}</option>
                             {activeExcelValues.map((v) => (
@@ -1064,13 +1057,13 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
                             ))}
                           </select>
                         </td>
-                        <td className="px-3 py-2 font-mono text-[11px] text-slate-600 max-w-[140px] truncate select-text">
+                        <td className="px-3 py-2 font-mono text-[11px] text-ink-muted max-w-[140px] truncate select-text">
                           {row.sourceValue ? (
                             row.sourceValue.displayText || row.sourceValue.rawText || (
-                              <span className="text-slate-400 italic">{row.sourceValue.kind}</span>
+                              <span className="text-ink-faint italic">{row.sourceValue.kind}</span>
                             )
                           ) : (
-                            <span className="text-slate-300">-</span>
+                            <span className="text-ink-faint">-</span>
                           )}
                         </td>
                         <td className="px-3 py-2">
@@ -1083,7 +1076,7 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
                                 updateRowMapping(row.bookmarkName, { formatter: found.spec });
                               }
                             }}
-                            className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 disabled:opacity-40"
+                            className="aw-select w-full px-2 py-1 text-xs disabled:opacity-40"
                           >
                             {presetId === '__custom__' && (
                               <option value="__custom__">
@@ -1099,18 +1092,20 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
                         </td>
                         <td className="px-3 py-2 max-w-[300px]">
                           <div className="flex items-center gap-1.5 text-[11px] font-mono truncate select-text">
-                            <span className="text-slate-400 line-through truncate max-w-[120px]">
+                            <span className="text-ink-faint line-through truncate max-w-[120px]">
                               {row.currentText || t.docxEmptyAnchor}
                             </span>
-                            <ArrowRight className="h-3 w-3 text-slate-400 shrink-0" />
+                            <ArrowRight className="h-3 w-3 text-ink-faint shrink-0" />
                             <span
-                              className={`truncate font-semibold ${
-                                row.status === 'ready'
-                                  ? 'text-emerald-700'
-                                  : row.status === 'blocked-error'
-                                    ? 'text-rose-700'
-                                    : 'text-slate-600'
-                              }`}
+                              className="truncate font-semibold"
+                              style={{
+                                color:
+                                  row.status === 'ready'
+                                    ? 'var(--status-ok-text)'
+                                    : row.status === 'blocked-error'
+                                      ? 'var(--status-danger-text)'
+                                      : 'var(--text-secondary)',
+                              }}
                             >
                               {row.formattedText || '-'}
                             </span>

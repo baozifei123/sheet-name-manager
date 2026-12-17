@@ -53,6 +53,8 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { NameEditModal } from './NameEditModal';
 import { SmartCleanModal } from './SmartCleanModal';
 import { CopyButton } from './shared/CopyButton';
+import { ExportMenu } from './shared/ExportMenu';
+import { ResizableInspector } from './shared/ResizableInspector';
 import {
   SortableTh,
   nextSortState,
@@ -103,6 +105,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   const [regexMode, setRegexMode] = useState(false);
   const [selectedFullNames, setSelectedFullNames] = useState<Set<string>>(new Set());
   const [activeFullName, setActiveFullName] = useState<string | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
 
   const [editModal, setEditModal] = useState<{
     mode: 'add' | 'edit';
@@ -613,65 +616,44 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     switch (cat) {
       case 'error':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-rose-100 text-rose-700"
-          >
+          <span key={cat} className="aw-badge aw-badge-danger">
             {t.filterError}
           </span>
         );
       case 'external':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-orange-100 text-orange-800"
-          >
+          <span key={cat} className="aw-badge aw-badge-orange">
             {t.filterExternal}
           </span>
         );
       case 'hidden':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-purple-100 text-purple-700"
-          >
+          <span key={cat} className="aw-badge aw-badge-purple">
             {t.filterHidden}
           </span>
         );
       case 'unused':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-600"
-          >
+          <span key={cat} className="aw-badge aw-badge-neutral">
             {t.filterUnused}
           </span>
         );
       case 'conflict':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-100 text-amber-800"
-          >
+          <span key={cat} className="aw-badge aw-badge-warn">
             {t.filterConflict}
           </span>
         );
       case 'builtin':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium bg-sky-100 text-sky-700"
-          >
+          <span key={cat} className="aw-badge aw-badge-info">
             <Shield className="h-2.5 w-2.5" />
             {t.filterBuiltin}
           </span>
         );
       case 'dynamicRef':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-100 text-amber-900 border border-amber-300/60"
-          >
+          <span key={cat} className="aw-badge aw-badge-warn">
             {t.filterDynamicRef}
           </span>
         );
@@ -703,11 +685,13 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
 
   if (!isTauriRuntime()) {
     return (
-      <div className="h-full flex items-center justify-center p-8">
-        <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">
-          <Radio className="h-10 w-10 text-emerald-600 mx-auto mb-3" />
-          <h3 className="text-sm font-semibold text-slate-900">{t.liveDesktopOnlyTitle}</h3>
-          <p className="text-xs text-slate-500 mt-2 leading-relaxed">{t.liveDesktopOnlyDesc}</p>
+      <div className="h-full flex items-center justify-center p-6 bg-canvas">
+        <div className="max-w-md rounded-lg border border-hairline bg-surface p-6 text-center shadow-xs">
+          <div className="mx-auto h-10 w-10 rounded-lg bg-accent-soft border border-accent-border flex items-center justify-center mb-3">
+            <Radio className="h-5 w-5 text-accent-text" />
+          </div>
+          <h3 className="text-sm font-semibold text-ink">{t.liveDesktopOnlyTitle}</h3>
+          <p className="text-xs text-ink-muted mt-1.5 leading-relaxed">{t.liveDesktopOnlyDesc}</p>
         </div>
       </div>
     );
@@ -715,40 +699,50 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
 
   if (!snapshot) {
     return (
-      <div className="h-full flex items-center justify-center p-8">
-        <div className="max-w-lg rounded-2xl border-2 border-dashed border-slate-300 bg-white p-10 text-center shadow-xs">
-          <div className="mx-auto h-14 w-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center mb-4">
-            <Radio className="h-7 w-7 text-emerald-600" />
+      <div className="h-full flex items-center justify-center p-6 bg-canvas">
+        <div className="max-w-md w-full rounded-lg border border-hairline bg-surface p-6 text-center shadow-xs">
+          <div className="mx-auto h-10 w-10 rounded-lg bg-accent-soft border border-accent-border flex items-center justify-center mb-3">
+            <Radio className="h-5 w-5 text-accent-text" />
           </div>
-          <h3 className="text-base font-semibold text-slate-900">{t.liveEmptyTitle}</h3>
-          <p className="text-xs text-slate-500 mt-2 leading-relaxed">{t.liveEmptyDesc}</p>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => void refreshAll()}
-            className="mt-6 inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            {t.liveRefresh}
-          </button>
+          <h3 className="text-sm font-semibold text-ink">{t.liveEmptyTitle}</h3>
+          <p className="text-xs text-ink-muted mt-1.5 leading-relaxed">{t.liveEmptyDesc}</p>
+          <div className="mt-5 flex items-center justify-center gap-2">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void refreshAll()}
+              className="aw-btn aw-btn-primary h-8 px-4"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              {t.liveRefresh}
+            </button>
+          </div>
+          <div className="mt-4 pt-3 border-t border-hairline flex items-center justify-center gap-2 text-[11px] text-ink-muted">
+            <kbd className="aw-kbd">F5</kbd>
+            <span>{t.liveRefresh}</span>
+          </div>
         </div>
       </div>
     );
   }
 
-  const filterTabs: Array<{ key: LiveFilterKey; label: string; dotColor?: string }> = [
+  const filterTabs: Array<{ key: LiveFilterKey; label: string; dotVar?: string }> = [
     { key: 'all', label: t.filterAll },
-    { key: 'error', label: t.filterError, dotColor: 'bg-rose-500' },
-    { key: 'external', label: t.filterExternal, dotColor: 'bg-orange-500' },
-    { key: 'hidden', label: t.filterHidden, dotColor: 'bg-purple-500' },
+    { key: 'error', label: t.filterError, dotVar: 'var(--status-danger-dot)' },
+    { key: 'external', label: t.filterExternal, dotVar: 'var(--status-orange-dot)' },
+    { key: 'hidden', label: t.filterHidden, dotVar: 'var(--status-purple-dot)' },
     ...(refsByName !== null
       ? [
-          { key: 'dynamicRef' as const, label: t.filterDynamicRef, dotColor: 'bg-amber-600' },
-          { key: 'unused' as const, label: t.filterUnused, dotColor: 'bg-slate-400' },
+          {
+            key: 'dynamicRef' as const,
+            label: t.filterDynamicRef,
+            dotVar: 'var(--status-warn-dot)',
+          },
+          { key: 'unused' as const, label: t.filterUnused, dotVar: 'var(--text-faint)' },
         ]
       : []),
-    { key: 'conflict', label: t.filterConflict, dotColor: 'bg-amber-500' },
-    { key: 'builtin', label: t.filterBuiltin, dotColor: 'bg-sky-500' },
+    { key: 'conflict', label: t.filterConflict, dotVar: 'var(--status-warn-dot)' },
+    { key: 'builtin', label: t.filterBuiltin, dotVar: 'var(--status-info-dot)' },
   ];
 
   const toggleSelectAllVisible = () => {
@@ -771,12 +765,12 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full min-h-0">
-      {/* Top Connected Workbook Selector Bar */}
-      <div className="shrink-0 bg-white border-b border-slate-200 px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 flex-wrap min-w-0">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 shrink-0">
-            <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+    <div className="flex flex-col h-full min-h-0 bg-canvas">
+      {/* Compact Connected Workbook Bar */}
+      <div className="shrink-0 bg-surface border-b border-hairline px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 flex-wrap min-w-0">
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-accent-soft border border-accent-border px-2 py-0.5 text-[11px] font-semibold text-accent-text shrink-0">
+            <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
             {snapshot.workbook.hostLabel}
           </span>
 
@@ -789,7 +783,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               if (target) void loadSnapshotFor(target, 'reset');
             }}
             aria-label={t.liveWorkbookSelect}
-            className="max-w-sm rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-emerald-500 focus:outline-none"
+            className="aw-select h-[28px] max-w-sm px-2.5 font-medium"
           >
             {workbooks.map((wb) => (
               <option key={makeWbKey(wb)} value={makeWbKey(wb)}>
@@ -799,30 +793,28 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           </select>
 
           {!snapshot.workbook.saved && (
-            <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[11px] font-medium">
-              {t.liveUnsavedBadge}
-            </span>
+            <span className="aw-badge aw-badge-warn">{t.liveUnsavedBadge}</span>
           )}
 
           <button
             type="button"
             disabled={loading}
             onClick={() => void refreshAll(selectedKey)}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="aw-btn"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 text-ink-muted ${loading ? 'animate-spin' : ''}`} />
             {t.liveRefresh}
           </button>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
             disabled={scanningRefs}
             onClick={() => void handleScanRefs()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-900 hover:bg-sky-100 disabled:opacity-50"
+            className="aw-btn"
           >
-            <Radar className={`h-3.5 w-3.5 ${scanningRefs ? 'animate-spin' : ''}`} />
+            <Radar className={`h-3.5 w-3.5 text-accent-text ${scanningRefs ? 'animate-spin' : ''}`} />
             {scanningRefs ? t.liveScanningRefs : t.liveScanRefs}
           </button>
 
@@ -835,9 +827,9 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   true,
                 )
               }
-              className="inline-flex items-center gap-1 rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-1.5 text-xs font-medium text-purple-800 hover:bg-purple-100"
+              className="aw-btn"
             >
-              <Eye className="h-3.5 w-3.5" />
+              <Eye className="h-3.5 w-3.5 text-ink-muted" />
               {t.unhideAll}
             </button>
           )}
@@ -846,25 +838,21 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             type="button"
             disabled={scanningRefs}
             onClick={() => void handleSmartClean()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+            className="aw-btn"
           >
-            <Sparkles className="h-3.5 w-3.5" />
+            <Sparkles className="h-3.5 w-3.5 text-accent-text" />
             {t.smartClean}
           </button>
 
-          <button
-            type="button"
-            onClick={handleDeepOfflineAudit}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <FileSearch className="h-3.5 w-3.5" />
+          <button type="button" onClick={handleDeepOfflineAudit} className="aw-btn">
+            <FileSearch className="h-3.5 w-3.5 text-ink-muted" />
             {t.liveOpenOfflineAudit}
           </button>
 
           <button
             type="button"
             onClick={() => void handleSaveInApp()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700"
+            className="aw-btn aw-btn-primary"
           >
             <Save className="h-3.5 w-3.5" />
             {t.liveSaveInApp}
@@ -872,28 +860,35 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* Safety Banner + Stale Refs Notice */}
-      <div className="shrink-0 bg-emerald-50/70 border-b border-emerald-200/70 px-5 py-1.5 flex items-center justify-between gap-2 text-[11px] text-emerald-900">
-        <div className="flex items-center gap-2">
-          <Info className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
-          <span>{t.liveSafetyHint}</span>
-        </div>
-        {refsState === 'stale' && (
+      {/* Only render dynamic stale-refs banner when stale */}
+      {refsState === 'stale' && (
+        <div
+          className="shrink-0 border-b px-4 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+          style={{
+            backgroundColor: 'var(--status-warn-bg)',
+            borderColor: 'var(--status-warn-border)',
+            color: 'var(--status-warn-text)',
+          }}
+        >
+          <div className="flex items-center gap-1.5">
+            <Info className="h-3.5 w-3.5 shrink-0" />
+            <span>{t.liveRefsStaleBanner}</span>
+          </div>
           <button
             type="button"
             disabled={scanningRefs}
             onClick={() => void handleScanRefs()}
-            className="shrink-0 inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 hover:bg-amber-100"
+            className="aw-btn h-6 text-[11px]"
           >
             <RefreshCw className={`h-3 w-3 ${scanningRefs ? 'animate-spin' : ''}`} />
-            {t.liveRefsStaleBanner}
+            {t.liveScanRefs}
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* Filters & Search */}
-      <div className="shrink-0 bg-slate-50/80 border-b border-slate-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-1.5 flex-wrap">
+      {/* Compact Filters & Search Strip */}
+      <div className="shrink-0 bg-subtle/70 border-b border-hairline px-4 py-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1 flex-wrap">
           {filterTabs.map((tab) => {
             const active = filter === tab.key;
             return (
@@ -901,15 +896,20 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 key={tab.key}
                 type="button"
                 onClick={() => setFilter(tab.key)}
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition border ${
+                className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-medium transition border cursor-pointer ${
                   active
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                    ? 'bg-accent-soft text-accent-text border-accent-border'
+                    : 'bg-surface text-ink-secondary border-hairline hover:border-strong hover:text-ink'
                 }`}
               >
-                {tab.dotColor && <span className={`h-1.5 w-1.5 rounded-full ${tab.dotColor}`} />}
+                {tab.dotVar && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: tab.dotVar }}
+                  />
+                )}
                 <span>{tab.label}</span>
-                <span className={`text-[11px] tabular-nums ${active ? 'text-slate-300' : 'text-slate-400'}`}>
+                <span className="text-[11px] tabular-nums text-ink-muted">
                   {filterCounts[tab.key]}
                 </span>
               </button>
@@ -917,34 +917,35 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           })}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <div className="relative">
-            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Search className="h-3.5 w-3.5 text-ink-faint absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               ref={searchInputRef}
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.searchPlaceholder}
-              className={`w-56 rounded-lg border bg-white pl-8 pr-14 py-1.5 text-xs focus:outline-none ${
-                regexInvalid
-                  ? 'border-rose-400 focus:border-rose-500 text-rose-700'
-                  : 'border-slate-200 focus:border-emerald-500'
+              className={`aw-input h-[28px] w-52 pl-8 pr-11 ${
+                regexInvalid ? 'aw-input-danger' : ''
               }`}
             />
             <button
               type="button"
               onClick={() => setRegexMode((v) => !v)}
-              className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-[10px] font-mono font-semibold border ${
+              className={`absolute right-1 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-[10px] font-mono font-semibold border cursor-pointer transition ${
                 regexMode
-                  ? 'bg-emerald-600 text-white border-emerald-600'
-                  : 'bg-slate-100 text-slate-500 border-slate-200'
+                  ? 'bg-accent text-accent-fg border-accent'
+                  : 'bg-subtle text-ink-muted border-hairline hover:text-ink'
               }`}
             >
               .*
             </button>
             {regexInvalid && (
-              <div className="absolute left-0 top-full mt-1 z-20 rounded bg-rose-600 px-2 py-0.5 text-[10px] text-white shadow">
+              <div
+                className="absolute left-0 top-full mt-1 z-20 rounded px-2 py-0.5 text-[10px] text-white shadow"
+                style={{ backgroundColor: 'var(--status-danger-dot)' }}
+              >
                 {t.invalidRegexHint}
               </div>
             )}
@@ -953,112 +954,112 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => void handleOpenAddFromSelection()}
-            className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+            className="aw-btn"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-3.5 w-3.5 text-accent-text" />
             {t.liveNewFromSelection}
           </button>
 
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                const csv = exportRowsToCsv(
-                  enrichedRows.map((r) => ({
-                    name: r.item.shortName,
-                    scopeName: r.scopeLabel,
-                    refersTo: r.item.refersTo,
-                    hidden: r.item.hidden,
-                    isBuiltIn: r.item.isBuiltIn,
-                    referenceCount: r.references?.length ?? 0,
-                    categories: r.categories,
-                    comment: r.item.comment,
-                  })),
-                );
-                const saved = await saveTextFile(
-                  csv,
-                  `${snapshot.workbook.name.replace(/\.[^.]+$/, '')}_live_names.csv`,
-                  'CSV',
-                  'csv',
-                );
-                if (saved) onToast(fmt(t.exportSavedToast, { file: saved }), 'success');
-              } catch (err) {
-                onToast(err instanceof Error ? err.message : String(err), 'error');
-              }
-            }}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            {t.exportCsv}
-          </button>
-
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                const json = exportRowsToJson(
-                  snapshot.workbook.name,
-                  enrichedRows.map((r) => ({
-                    name: r.item.shortName,
-                    scopeName: r.scopeLabel,
-                    refersTo: r.item.refersTo,
-                    hidden: r.item.hidden,
-                    isBuiltIn: r.item.isBuiltIn,
-                    referenceCount: r.references?.length ?? 0,
-                    categories: r.categories,
-                    comment: r.item.comment,
-                  })),
-                );
-                const saved = await saveTextFile(
-                  json,
-                  `${snapshot.workbook.name.replace(/\.[^.]+$/, '')}_live_names.json`,
-                  'JSON',
-                  'json',
-                );
-                if (saved) onToast(fmt(t.exportSavedToast, { file: saved }), 'success');
-              } catch (err) {
-                onToast(err instanceof Error ? err.message : String(err), 'error');
-              }
-            }}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            {t.exportJson}
-          </button>
+          <ExportMenu
+            label={t.exportMenuBtn}
+            items={[
+              {
+                label: t.exportCsv,
+                onClick: async () => {
+                  try {
+                    const csv = exportRowsToCsv(
+                      enrichedRows.map((r) => ({
+                        name: r.item.shortName,
+                        scopeName: r.scopeLabel,
+                        refersTo: r.item.refersTo,
+                        hidden: r.item.hidden,
+                        isBuiltIn: r.item.isBuiltIn,
+                        referenceCount: r.references?.length ?? 0,
+                        categories: r.categories,
+                        comment: r.item.comment,
+                      })),
+                    );
+                    const saved = await saveTextFile(
+                      csv,
+                      `${snapshot.workbook.name.replace(/\.[^.]+$/, '')}_live_names.csv`,
+                      'CSV',
+                      'csv',
+                    );
+                    if (saved) onToast(fmt(t.exportSavedToast, { file: saved }), 'success');
+                  } catch (err) {
+                    onToast(err instanceof Error ? err.message : String(err), 'error');
+                  }
+                },
+              },
+              {
+                label: t.exportJson,
+                onClick: async () => {
+                  try {
+                    const json = exportRowsToJson(
+                      snapshot.workbook.name,
+                      enrichedRows.map((r) => ({
+                        name: r.item.shortName,
+                        scopeName: r.scopeLabel,
+                        refersTo: r.item.refersTo,
+                        hidden: r.item.hidden,
+                        isBuiltIn: r.item.isBuiltIn,
+                        referenceCount: r.references?.length ?? 0,
+                        categories: r.categories,
+                        comment: r.item.comment,
+                      })),
+                    );
+                    const saved = await saveTextFile(
+                      json,
+                      `${snapshot.workbook.name.replace(/\.[^.]+$/, '')}_live_names.json`,
+                      'JSON',
+                      'json',
+                    );
+                    if (saved) onToast(fmt(t.exportSavedToast, { file: saved }), 'success');
+                  } catch (err) {
+                    onToast(err instanceof Error ? err.message : String(err), 'error');
+                  }
+                },
+              },
+            ]}
+          />
         </div>
       </div>
 
       {/* Bulk Bar */}
       {selectedFullNames.size > 0 && (
-        <div className="shrink-0 bg-emerald-950 text-white px-5 py-2 flex items-center justify-between gap-3 text-xs">
-          <span className="font-medium">{fmt(t.selectedCount, { n: selectedFullNames.size })}</span>
-          <div className="flex items-center gap-2">
+        <div className="shrink-0 bg-accent-soft border-b border-accent-border text-ink px-4 py-1.5 flex items-center justify-between gap-3 text-xs">
+          <span className="font-semibold text-accent-text tabular-nums">
+            {fmt(t.selectedCount, { n: selectedFullNames.size })}
+          </span>
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setShowBatchRename(true)}
-              className="inline-flex items-center gap-1 rounded-md bg-white/10 hover:bg-white/20 px-2.5 py-1 font-medium"
+              className="aw-btn h-7"
             >
-              <Wand2 className="h-3.5 w-3.5" />
+              <Wand2 className="h-3.5 w-3.5 text-ink-muted" />
               {t.batchRename}
             </button>
             <button
               type="button"
               onClick={() => void handleToggleVisible(Array.from(selectedFullNames), true)}
-              className="inline-flex items-center gap-1 rounded-md bg-white/10 hover:bg-white/20 px-2.5 py-1 font-medium"
+              className="aw-btn h-7"
             >
-              <Eye className="h-3.5 w-3.5" />
+              <Eye className="h-3.5 w-3.5 text-ink-muted" />
               {t.batchShow}
             </button>
             <button
               type="button"
               onClick={() => void handleToggleVisible(Array.from(selectedFullNames), false)}
-              className="inline-flex items-center gap-1 rounded-md bg-white/10 hover:bg-white/20 px-2.5 py-1 font-medium"
+              className="aw-btn h-7"
             >
-              <EyeOff className="h-3.5 w-3.5" />
+              <EyeOff className="h-3.5 w-3.5 text-ink-muted" />
               {t.batchHide}
             </button>
             <button
               type="button"
               onClick={() => requestDelete(Array.from(selectedFullNames))}
-              className="inline-flex items-center gap-1 rounded-md bg-rose-600 hover:bg-rose-500 px-2.5 py-1 font-medium"
+              className="aw-btn aw-btn-danger h-7"
             >
               <Trash2 className="h-3.5 w-3.5" />
               {t.batchDelete}
@@ -1066,7 +1067,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => setSelectedFullNames(new Set())}
-              className="text-emerald-200 hover:text-white px-2 py-1"
+              className="aw-btn aw-btn-ghost h-7"
             >
               {t.clearSelection}
             </button>
@@ -1074,13 +1075,13 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Split Pane: Left Live Table + Right Live Reference Inspector */}
+      {/* Split Pane: Left Live Table + Collapsible & Resizable Live Reference Inspector */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        <div ref={tableScrollRef} className="flex-1 min-w-0 overflow-auto bg-white">
+        <div ref={tableScrollRef} className="flex-1 min-w-0 overflow-auto bg-surface">
           <table className="w-full text-left border-collapse">
-            <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
+            <thead className="sticky top-0 z-10 bg-subtle border-b border-hairline text-[11px] font-semibold text-ink-muted uppercase tracking-wider">
               <tr>
-                <th className="w-9 px-3 py-2.5">
+                <th className="w-9 px-3 py-2">
                   <input
                     type="checkbox"
                     checked={
@@ -1088,7 +1089,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                       filteredRows.every((r) => selectedFullNames.has(r.item.fullName))
                     }
                     onChange={toggleSelectAllVisible}
-                    className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"
+                    className="h-3.5 w-3.5 rounded"
                   />
                 </th>
                 <SortableTh
@@ -1096,38 +1097,38 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   sortKey="name"
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
-                  className="px-3 py-2.5"
+                  className="px-3 py-2"
                 />
                 <SortableTh
                   label={t.colScope}
                   sortKey="scope"
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
-                  className="px-3 py-2.5 w-28"
+                  className="px-3 py-2 w-28"
                 />
-                <th className="px-3 py-2.5">{t.colRefersTo}</th>
+                <th className="px-3 py-2">{t.colRefersTo}</th>
                 <SortableTh
                   label={t.colRefs}
                   sortKey="refs"
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
                   align="right"
-                  className="px-3 py-2.5 w-16 text-right"
+                  className="px-3 py-2 w-16 text-right"
                 />
                 <SortableTh
                   label={t.colStatus}
                   sortKey="status"
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
-                  className="px-3 py-2.5 w-36"
+                  className="px-3 py-2 w-36"
                 />
-                <th className="px-3 py-2.5 w-36 text-right">{t.colActions}</th>
+                <th className="px-3 py-2 w-36 text-right">{t.colActions}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
+            <tbody className="divide-y divide-border-subtle text-xs">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-16 text-center text-slate-400">
+                  <td colSpan={7} className="py-16 text-center text-ink-faint">
                     {t.noMatchingNames}
                   </td>
                 </tr>
@@ -1143,122 +1144,128 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                     const isChecked = selectedFullNames.has(row.item.fullName);
                     const isActive = row.item.fullName === activeFullName;
                     return (
-                    <tr
-                      key={row.item.fullName}
-                      onClick={() => setActiveFullName(row.item.fullName)}
-                      className={`cursor-pointer transition-colors ${
-                        isActive
-                          ? 'bg-emerald-50/80'
-                          : isChecked
-                            ? 'bg-slate-50'
-                            : 'hover:bg-slate-50/70'
-                      }`}
-                    >
-                      <td
-                        className="px-3 py-2.5"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                        }}
+                      <tr
+                        key={row.item.fullName}
+                        onClick={() => setActiveFullName(row.item.fullName)}
+                        className={`cursor-pointer transition-colors ${
+                          isActive
+                            ? 'bg-active'
+                            : isChecked
+                              ? 'bg-subtle/70'
+                              : 'hover:bg-subtle/50'
+                        }`}
                       >
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => {
-                            setSelectedFullNames((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(row.item.fullName)) next.delete(row.item.fullName);
-                              else next.add(row.item.fullName);
-                              return next;
-                            });
+                        <td
+                          className="px-3 py-2"
+                          onClick={(e) => {
+                            e.stopPropagation();
                           }}
-                          className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"
-                        />
-                      </td>
-                      <td className="px-3 py-2.5 font-mono font-medium text-slate-900 max-w-[190px] truncate">
-                        {row.item.shortName}
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-600 truncate max-w-[110px]">
-                        {row.scopeLabel}
-                      </td>
-                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 max-w-[240px] truncate">
-                        ={row.item.refersTo}
-                      </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums">
-                        {row.references === null ? (
-                          <span className="text-slate-300">-</span>
-                        ) : (
-                          <span
-                            className={`inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                              row.references.length > 0
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'text-slate-400'
-                            }`}
-                          >
-                            {row.references.length}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex flex-wrap gap-1">
-                          {row.categories.length === 0 ? (
-                            <span className="inline-flex items-center gap-0.5 text-[11px] text-emerald-600">
-                              <CheckCircle2 className="h-3 w-3" />
-                              OK
-                            </span>
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => {
+                              setSelectedFullNames((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(row.item.fullName)) next.delete(row.item.fullName);
+                                else next.add(row.item.fullName);
+                                return next;
+                              });
+                            }}
+                            className="h-3.5 w-3.5 rounded"
+                          />
+                        </td>
+                        <td className="px-3 py-2 font-mono font-medium text-ink max-w-[190px] truncate">
+                          {row.item.shortName}
+                        </td>
+                        <td className="px-3 py-2 text-ink-secondary truncate max-w-[110px]">
+                          {row.scopeLabel}
+                        </td>
+                        <td className="px-3 py-2 font-mono text-[11px] text-ink-muted max-w-[260px] truncate">
+                          ={row.item.refersTo}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          {row.references === null ? (
+                            <span className="text-ink-faint">-</span>
                           ) : (
-                            row.categories.map(renderBadge)
+                            <span
+                              className={`inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                row.references.length > 0
+                                  ? 'bg-accent-soft text-accent-text'
+                                  : 'text-ink-faint'
+                              }`}
+                            >
+                              {row.references.length}
+                            </span>
                           )}
-                        </div>
-                      </td>
-                      <td
-                        className="px-3 py-2.5 text-right"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => void handleGoto(row.item)}
-                            title={t.liveGotoBtn}
-                            className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-800 hover:bg-emerald-100"
-                          >
-                            <Crosshair className="h-3 w-3" />
-                            {t.liveGotoBtn}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditModal({ mode: 'edit', liveItem: row.item })}
-                            title={t.editNameTitle}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleToggleVisible([row.item.fullName], row.item.hidden)
-                            }
-                            title={row.item.hidden ? t.batchShow : t.batchHide}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
-                          >
-                            {row.item.hidden ? (
-                              <EyeOff className="h-3.5 w-3.5 text-purple-600" />
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex flex-wrap gap-1">
+                            {row.categories.length === 0 ? (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-[11px]"
+                                style={{ color: 'var(--status-ok-text)' }}
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                OK
+                              </span>
                             ) : (
-                              <Eye className="h-3.5 w-3.5" />
+                              row.categories.map(renderBadge)
                             )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => requestDelete([row.item.fullName])}
-                            title={t.batchDelete}
-                            className="rounded p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-600"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                          </div>
+                        </td>
+                        <td
+                          className="px-3 py-2 text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => void handleGoto(row.item)}
+                              title={t.liveGotoBtn}
+                              className="aw-btn aw-btn-soft h-6 px-2 text-[11px]"
+                            >
+                              <Crosshair className="h-3 w-3" />
+                              {t.liveGotoBtn}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditModal({ mode: 'edit', liveItem: row.item })}
+                              title={t.editNameTitle}
+                              className="aw-icon-btn"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleToggleVisible([row.item.fullName], row.item.hidden)
+                              }
+                              title={row.item.hidden ? t.batchShow : t.batchHide}
+                              className="aw-icon-btn"
+                            >
+                              {row.item.hidden ? (
+                                <EyeOff
+                                  className="h-3.5 w-3.5"
+                                  style={{ color: 'var(--status-purple-dot)' }}
+                                />
+                              ) : (
+                                <Eye className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => requestDelete([row.item.fullName])}
+                              title={t.batchDelete}
+                              className="aw-icon-btn aw-icon-btn-danger"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                   {paddingBottom > 0 && (
                     <tr aria-hidden="true">
                       <td colSpan={7} style={{ height: paddingBottom, padding: 0, border: 0 }} />
@@ -1270,53 +1277,66 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           </table>
         </div>
 
-        {/* Right: Live Details & Click-to-Jump References Inspector */}
-        <aside className="w-[370px] shrink-0 border-l border-slate-200 bg-slate-50/60 overflow-y-auto p-4 space-y-4">
+        {/* Collapsible & Resizable Live Reference Inspector */}
+        <ResizableInspector
+          open={inspectorOpen}
+          onToggle={() => setInspectorOpen((v) => !v)}
+          collapseTitle={t.toggleInspectorHide}
+          expandTitle={t.toggleInspectorShow}
+          header={
+            <span className="text-xs font-semibold text-ink px-1 truncate">
+              {t.inspectorTabDetails}
+            </span>
+          }
+        >
           {!activeRow ? (
-            <div className="h-full flex items-center justify-center text-center text-xs text-slate-400 px-6">
+            <div className="h-full flex items-center justify-center text-center text-xs text-ink-faint px-6">
               {t.inspectorEmpty}
             </div>
           ) : (
             <>
-              <div className="rounded-xl bg-white border border-slate-200 p-3.5 space-y-2.5">
+              <div className="rounded-lg bg-surface border border-hairline p-3 space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-mono text-sm font-semibold text-slate-900 break-all">
+                    <div className="font-mono text-[13px] font-semibold text-ink break-all">
                       {activeRow.item.shortName}
                     </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      {t.colScope}: <strong className="text-slate-700">{activeRow.scopeLabel}</strong>{' '}
-                      · {activeRow.item.hidden ? t.hiddenLabel : t.visibleLabel}
+                    <div className="text-[11px] text-ink-muted mt-0.5">
+                      {t.colScope}:{' '}
+                      <strong className="text-ink-secondary">{activeRow.scopeLabel}</strong> ·{' '}
+                      {activeRow.item.hidden ? t.hiddenLabel : t.visibleLabel}
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => void handleGoto(activeRow.item)}
-                    className="shrink-0 inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+                    className="aw-btn aw-btn-primary h-6 px-2 text-[11px] shrink-0"
                   >
                     <Crosshair className="h-3 w-3" />
                     {t.liveGotoBtn}
                   </button>
                 </div>
 
-                <div className="flex flex-wrap gap-1">{activeRow.categories.map(renderBadge)}</div>
+                {activeRow.categories.length > 0 && (
+                  <div className="flex flex-wrap gap-1">{activeRow.categories.map(renderBadge)}</div>
+                )}
 
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <div className="text-[11px] font-medium text-slate-500">{t.colRefersTo}</div>
+                    <div className="text-[11px] font-medium text-ink-muted">{t.colRefersTo}</div>
                     <CopyButton
                       text={`=${activeRow.item.refersTo}`}
                       title={t.copyText}
                       onCopied={() => onToast(t.copiedToast, 'info')}
                     />
                   </div>
-                  <pre className="rounded-lg bg-slate-900 text-emerald-300 p-2.5 text-[11px] font-mono whitespace-pre-wrap break-all select-text">
+                  <pre className="rounded-md bg-code text-teal-300 p-2.5 text-[11px] font-mono whitespace-pre-wrap break-all select-text">
                     ={activeRow.item.refersTo}
                   </pre>
                 </div>
 
                 {activeRow.item.comment && (
-                  <div className="text-[11px] text-slate-600 bg-slate-50 rounded-md px-2.5 py-1.5 border border-slate-200/70">
+                  <div className="text-[11px] text-ink-secondary bg-subtle rounded-md px-2.5 py-1.5 border border-hairline">
                     {activeRow.item.comment}
                   </div>
                 )}
@@ -1325,31 +1345,31 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               {/* Live Reference Reverse Lookup */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-semibold text-slate-800">{t.referencesTitle}</h4>
+                  <h4 className="text-xs font-semibold text-ink">{t.referencesTitle}</h4>
                   {activeRow.references !== null && (
-                    <span className="text-[11px] text-slate-500 tabular-nums">
+                    <span className="text-[11px] text-ink-muted tabular-nums">
                       {activeRow.references.length}
                     </span>
                   )}
                 </div>
 
                 {activeRow.references === null ? (
-                  <div className="rounded-xl border border-dashed border-sky-200 bg-white p-4 text-center space-y-2.5">
-                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                  <div className="rounded-lg border border-hairline bg-surface p-3.5 text-center space-y-2.5">
+                    <p className="text-[11px] text-ink-muted leading-relaxed">
                       {t.liveScanRefsPrompt}
                     </p>
                     <button
                       type="button"
                       disabled={scanningRefs}
                       onClick={() => void handleScanRefs()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-700 disabled:opacity-50"
+                      className="aw-btn aw-btn-soft"
                     >
                       <Radar className={`h-3.5 w-3.5 ${scanningRefs ? 'animate-spin' : ''}`} />
                       {scanningRefs ? t.liveScanningRefs : t.liveScanRefs}
                     </button>
                   </div>
                 ) : activeRow.references.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 bg-white p-4 text-center text-[11px] text-slate-400">
+                  <div className="rounded-lg border border-hairline bg-surface p-3.5 text-center text-[11px] text-ink-faint">
                     {t.noReferences}
                   </div>
                 ) : (
@@ -1372,27 +1392,35 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                             }
                           }}
                           title={canJumpCell ? t.liveGotoCellTip : undefined}
-                          className={`rounded-lg bg-white border border-slate-200 p-2.5 space-y-1.5 ${
+                          className={`rounded-lg bg-surface border border-hairline p-2.5 space-y-1.5 ${
                             canJumpCell
-                              ? 'cursor-pointer hover:border-emerald-400 hover:bg-emerald-50/30 transition'
+                              ? 'cursor-pointer hover:border-accent-border hover:bg-accent-soft/40 transition'
                               : ''
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2 text-[11px]">
-                            <span className="font-medium text-slate-800 truncate inline-flex items-center gap-1">
-                              {canJumpCell && <Crosshair className="h-3 w-3 text-emerald-600 shrink-0" />}
+                            <span className="font-medium text-ink truncate inline-flex items-center gap-1">
+                              {canJumpCell && (
+                                <Crosshair className="h-3 w-3 text-accent-text shrink-0" />
+                              )}
                               <span>
                                 {ref.sheetName ? `${ref.sheetName} · ` : ''}
                                 {ref.location}
                               </span>
                             </span>
-                            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-600">
+                            <span className="aw-badge aw-badge-neutral shrink-0">
                               {getSourceLabel(ref.sourceType)}
                             </span>
                           </div>
-                          <div className="font-mono text-[11px] text-slate-700 bg-slate-50 rounded px-2 py-1 break-all">
+                          <div className="font-mono text-[11px] text-ink-secondary bg-subtle rounded px-2 py-1 break-all">
                             <span>{before}</span>
-                            <mark className="bg-amber-200 text-slate-950 rounded px-0.5 font-semibold">
+                            <mark
+                              className="rounded px-0.5 font-semibold"
+                              style={{
+                                backgroundColor: 'var(--status-warn-border)',
+                                color: '#101828',
+                              }}
+                            >
                               {hit}
                             </mark>
                             <span>{after}</span>
@@ -1405,8 +1433,21 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               </div>
             </>
           )}
-        </aside>
+        </ResizableInspector>
       </div>
+
+      {/* Slim Desktop Status Bar (houses safety hint cleanly without top-toolbar bloat) */}
+      <footer className="shrink-0 h-[26px] bg-subtle border-t border-hairline px-4 flex items-center justify-between gap-3 text-[11px] text-ink-muted select-none">
+        <div className="flex items-center gap-1.5 min-w-0 truncate">
+          <Info className="h-3 w-3 shrink-0 text-accent-text" />
+          <span className="truncate">{t.liveSafetyHint}</span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0 tabular-nums">
+          <span>
+            {filteredRows.length} / {enrichedRows.length}
+          </span>
+        </div>
+      </footer>
 
       {/* Add / Edit Modal (supports live scope switching!) */}
       {editModal && (
@@ -1508,7 +1549,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           onCancel={() => setUnscannedDeleteNames(null)}
           onConfirm={() => void executeDelete(unscannedDeleteNames, false)}
         >
-          <p className="leading-relaxed text-slate-700">{t.liveRefsUnscannedDeleteBody}</p>
+          <p className="leading-relaxed text-ink-secondary">{t.liveRefsUnscannedDeleteBody}</p>
         </ConfirmDialog>
       )}
 
@@ -1531,20 +1572,41 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           onConfirm={() => void executeDelete(pendingDeleteNames, false)}
         >
           {pendingDeleteStats.builtInCount > 0 && (
-            <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-rose-800">
+            <div
+              className="rounded-lg border p-3"
+              style={{
+                backgroundColor: 'var(--status-danger-bg)',
+                borderColor: 'var(--status-danger-border)',
+                color: 'var(--status-danger-text)',
+              }}
+            >
               {fmt(t.dangerDeleteBuiltIn, { n: pendingDeleteStats.builtInCount })}
             </div>
           )}
           {pendingDeleteStats.dynamicRefCount > 0 && (
-            <div className="rounded-lg bg-amber-50 border border-amber-300 p-3 text-amber-950">
+            <div
+              className="rounded-lg border p-3"
+              style={{
+                backgroundColor: 'var(--status-warn-bg)',
+                borderColor: 'var(--status-warn-border)',
+                color: 'var(--status-warn-text)',
+              }}
+            >
               {fmt(t.dangerDeleteDynamicRef, { n: pendingDeleteStats.dynamicRefCount })}
             </div>
           )}
           {pendingDeleteStats.referencedCount > 0 && (
-            <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-amber-900 space-y-1.5">
+            <div
+              className="rounded-lg border p-3 space-y-1.5"
+              style={{
+                backgroundColor: 'var(--status-warn-bg)',
+                borderColor: 'var(--status-warn-border)',
+                color: 'var(--status-warn-text)',
+              }}
+            >
               <div>{fmt(t.dangerDeleteReferenced, { n: pendingDeleteStats.referencedCount })}</div>
               {pendingDeleteStats.builtInCount === 0 && (
-                <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded p-2">
+                <div className="text-[11px] text-accent-text bg-accent-soft border border-accent-border rounded p-2">
                   {t.inlineDeleteHint}
                 </div>
               )}

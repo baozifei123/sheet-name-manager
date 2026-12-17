@@ -50,7 +50,9 @@ import { BookmarkEditModal } from './BookmarkEditModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DocSmartCleanModal } from './DocSmartCleanModal';
 import { CopyButton } from './shared/CopyButton';
+import { ExportMenu } from './shared/ExportMenu';
 import { ModalShell } from './shared/ModalShell';
+import { ResizableInspector } from './shared/ResizableInspector';
 import {
   SortableTh,
   VirtualPreviewList,
@@ -87,10 +89,10 @@ function formatBytes(size: number): string {
   return `${(size / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function getHealthTone(score: number): string {
-  if (score >= 85) return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-  if (score >= 60) return 'bg-amber-50 text-amber-700 border-amber-200';
-  return 'bg-rose-50 text-rose-700 border-rose-200';
+function getHealthBadgeClass(score: number): string {
+  if (score >= 85) return 'aw-badge aw-badge-ok';
+  if (score >= 60) return 'aw-badge aw-badge-warn';
+  return 'aw-badge aw-badge-danger';
 }
 
 export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
@@ -112,6 +114,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
   const [search, setSearch] = useState('');
   const [regexMode, setRegexMode] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<'details' | 'dangling'>('details');
+  const [inspectorOpen, setInspectorOpen] = useState(true);
 
   const [editingDraft, setEditingDraft] = useState<DocxBookmarkDraft | null>(null);
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
@@ -437,57 +440,39 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
     switch (cat) {
       case 'junk':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-rose-100 text-rose-700"
-          >
+          <span key={cat} className="aw-badge aw-badge-danger">
             {t.docxFilterJunk}
           </span>
         );
       case 'protected':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium bg-sky-100 text-sky-700"
-          >
+          <span key={cat} className="aw-badge aw-badge-info">
             <Shield className="h-2.5 w-2.5" />
             {t.docxFilterProtected}
           </span>
         );
       case 'hidden':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-purple-100 text-purple-700"
-          >
+          <span key={cat} className="aw-badge aw-badge-purple">
             {t.filterHidden}
           </span>
         );
       case 'empty':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-100 text-amber-800"
-          >
+          <span key={cat} className="aw-badge aw-badge-warn">
             {t.docxFilterEmpty}
           </span>
         );
       case 'crossStructure':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium bg-indigo-100 text-indigo-700"
-          >
+          <span key={cat} className="aw-badge aw-badge-info">
             <Lock className="h-2.5 w-2.5" />
             {t.docxFilterCrossStructure}
           </span>
         );
       case 'unused':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-600"
-          >
+          <span key={cat} className="aw-badge aw-badge-neutral">
             {t.filterUnused}
           </span>
         );
@@ -520,14 +505,14 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
     };
   }, [pendingDeleteIds, mergedRows]);
 
-  const filterTabs: Array<{ key: DocFilterKey; label: string; dotColor?: string }> = [
+  const filterTabs: Array<{ key: DocFilterKey; label: string; dotVar?: string }> = [
     { key: 'all', label: t.filterAll },
-    { key: 'junk', label: t.docxFilterJunk, dotColor: 'bg-rose-500' },
-    { key: 'protected', label: t.docxFilterProtected, dotColor: 'bg-sky-500' },
-    { key: 'hidden', label: t.filterHidden, dotColor: 'bg-purple-500' },
-    { key: 'empty', label: t.docxFilterEmpty, dotColor: 'bg-amber-500' },
-    { key: 'unused', label: t.filterUnused, dotColor: 'bg-slate-400' },
-    { key: 'crossStructure', label: t.docxFilterCrossStructure, dotColor: 'bg-indigo-500' },
+    { key: 'junk', label: t.docxFilterJunk, dotVar: 'var(--status-danger-dot)' },
+    { key: 'protected', label: t.docxFilterProtected, dotVar: 'var(--status-info-dot)' },
+    { key: 'hidden', label: t.filterHidden, dotVar: 'var(--status-purple-dot)' },
+    { key: 'empty', label: t.docxFilterEmpty, dotVar: 'var(--status-warn-dot)' },
+    { key: 'unused', label: t.filterUnused, dotVar: 'var(--text-faint)' },
+    { key: 'crossStructure', label: t.docxFilterCrossStructure, dotVar: 'var(--status-info-dot)' },
   ];
 
   const toggleSelectAllVisible = () => {
@@ -544,59 +529,51 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full min-h-0">
-      {/* Top File Summary & Action Bar */}
-      <div className="shrink-0 bg-white border-b border-slate-200 px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="h-9 w-9 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
-            <FileText className="h-5 w-5 text-blue-600" />
+    <div className="flex flex-col h-full min-h-0 bg-canvas">
+      {/* Compact File Summary & Action Bar */}
+      <div className="shrink-0 bg-surface border-b border-hairline px-4 py-2 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="h-8 w-8 rounded-md bg-subtle border border-hairline flex items-center justify-center shrink-0">
+            <FileText className="h-4 w-4" style={{ color: 'var(--doc-icon)' }} />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-sm font-semibold text-slate-900 truncate max-w-md">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <h2 className="text-[13px] font-semibold text-ink truncate max-w-md">
                 {analysis.fileName}
               </h2>
-              <span
-                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${getHealthTone(
-                  analysis.healthScore,
-                )}`}
-              >
+              <span className={getHealthBadgeClass(analysis.healthScore)}>
                 {t.healthScore} {analysis.healthScore}
               </span>
               {analysis.hasMacros && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                <span className="aw-badge aw-badge-info">
                   <Shield className="h-3 w-3" />
                   {t.macrosProtected}
                 </span>
               )}
               {diffStats.hasChanges && (
-                <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                  {t.unsavedChanges}
-                </span>
+                <span className="aw-badge aw-badge-warn">{t.unsavedChanges}</span>
               )}
             </div>
-            <div className="text-[11px] text-slate-500 flex items-center gap-2.5 mt-0.5">
+            <div className="text-[11px] text-ink-muted flex items-center gap-2 mt-0.5 tabular-nums">
               <span>{formatBytes(analysis.fileSize)}</span>
-              <span>·</span>
+              <span className="text-ink-faint">·</span>
               <span>
                 {analysis.scannedParts.length} {t.docxPartsCount}
               </span>
               {analysis.filePath && (
                 <>
-                  <span>·</span>
-                  <span className="truncate max-w-sm font-mono">{analysis.filePath}</span>
+                  <span className="text-ink-faint">·</span>
+                  <span className="truncate max-w-sm font-mono text-ink-faint">
+                    {analysis.filePath}
+                  </span>
                 </>
               )}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={onOpenFile}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button type="button" onClick={onOpenFile} className="aw-btn">
             {t.openFile}
           </button>
 
@@ -604,29 +581,27 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => openInSystemApp(analysis.filePath!)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="aw-btn"
             >
-              <ExternalLink className="h-3.5 w-3.5" />
+              <ExternalLink className="h-3.5 w-3.5 text-ink-muted" />
               {t.openWithSystem}
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => setShowSmartClean(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
+          <div className="h-4 w-px bg-hairline mx-0.5" />
+
+          <button type="button" onClick={() => setShowSmartClean(true)} className="aw-btn">
+            <Sparkles className="h-3.5 w-3.5 text-accent-text" />
             {t.smartClean}
           </button>
 
-          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden">
+          <div className="inline-flex items-center rounded-md border border-strong bg-surface overflow-hidden h-[28px]">
             <button
               type="button"
               disabled={!history.canUndo}
               onClick={handleUndo}
               title={`${t.undo} (Ctrl+Z)`}
-              className="p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-35"
+              className="px-2 h-full text-ink-secondary hover:bg-subtle hover:text-ink disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
             >
               <Undo2 className="h-3.5 w-3.5" />
             </button>
@@ -635,7 +610,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
               disabled={!history.canRedo}
               onClick={handleRedo}
               title={`${t.redo} (Ctrl+Y)`}
-              className="p-1.5 border-l border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35"
+              className="px-2 h-full border-l border-strong text-ink-secondary hover:bg-subtle hover:text-ink disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
             >
               <Redo2 className="h-3.5 w-3.5" />
             </button>
@@ -648,9 +623,9 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
                 commitDrafts(() => bookmarkEntriesToDrafts(analysis.bookmarks));
                 setSelectedIds(new Set());
               }}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              className="aw-btn"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <RotateCcw className="h-3.5 w-3.5 text-ink-muted" />
               {t.resetChanges}
             </button>
           )}
@@ -658,7 +633,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setShowSaveModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-blue-700"
+            className="aw-btn aw-btn-primary"
           >
             <Download className="h-3.5 w-3.5" />
             {t.saveAsNew}
@@ -668,16 +643,23 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
 
       {/* Open-in-App Warning */}
       {isOpenInApp && (
-        <div className="shrink-0 bg-amber-50 border-b border-amber-200 px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+        <div
+          className="shrink-0 border-b px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+          style={{
+            backgroundColor: 'var(--status-warn-bg)',
+            borderColor: 'var(--status-warn-border)',
+            color: 'var(--status-warn-text)',
+          }}
+        >
           <div className="flex items-center gap-2 min-w-0">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span>{t.docxOpenInAppWarning}</span>
           </div>
           {isTauriRuntime() && onSwitchToLive && (
             <button
               type="button"
               onClick={onSwitchToLive}
-              className="shrink-0 rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700"
+              className="aw-btn aw-btn-primary h-6 text-[11px]"
             >
               {t.switchToLiveBtn}
             </button>
@@ -686,8 +668,8 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
       )}
 
       {/* Filters & Search */}
-      <div className="shrink-0 bg-slate-50/80 border-b border-slate-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-1.5 flex-wrap">
+      <div className="shrink-0 bg-subtle/70 border-b border-hairline px-4 py-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1 flex-wrap">
           {filterTabs.map((tab) => {
             const active = filter === tab.key;
             return (
@@ -695,15 +677,20 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
                 key={tab.key}
                 type="button"
                 onClick={() => setFilter(tab.key)}
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition border ${
+                className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-medium transition border cursor-pointer ${
                   active
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                    ? 'bg-accent-soft text-accent-text border-accent-border'
+                    : 'bg-surface text-ink-secondary border-hairline hover:border-strong hover:text-ink'
                 }`}
               >
-                {tab.dotColor && <span className={`h-1.5 w-1.5 rounded-full ${tab.dotColor}`} />}
+                {tab.dotVar && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: tab.dotVar }}
+                  />
+                )}
                 <span>{tab.label}</span>
-                <span className={`text-[11px] tabular-nums ${active ? 'text-slate-300' : 'text-slate-400'}`}>
+                <span className="text-[11px] tabular-nums text-ink-muted">
                   {filterCounts[tab.key]}
                 </span>
               </button>
@@ -711,9 +698,9 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
           })}
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <div className="relative">
-            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Search className="h-3.5 w-3.5 text-ink-faint absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               ref={searchInputRef}
               type="text"
@@ -721,100 +708,92 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.docxSearchPlaceholder}
               title={regexInvalid ? t.invalidRegexHint : undefined}
-              className={`w-52 rounded-lg border bg-white pl-8 pr-12 py-1.5 text-xs focus:outline-none focus:ring-2 ${
-                regexInvalid
-                  ? 'border-rose-400 text-rose-700 focus:border-rose-500 focus:ring-rose-500/20'
-                  : 'border-slate-200 focus:border-blue-500 focus:ring-blue-500/20'
+              className={`aw-input h-[28px] w-52 pl-8 pr-11 ${
+                regexInvalid ? 'aw-input-danger' : ''
               }`}
             />
             <button
               type="button"
               onClick={() => setRegexMode((v) => !v)}
               title="Regex"
-              className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-[10px] font-mono font-semibold border ${
+              className={`absolute right-1 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-[10px] font-mono font-semibold border cursor-pointer transition ${
                 regexMode
-                  ? 'bg-blue-600 text-white border-blue-600'
-                  : 'bg-slate-100 text-slate-500 border-slate-200'
+                  ? 'bg-accent text-accent-fg border-accent'
+                  : 'bg-subtle text-ink-muted border-hairline hover:text-ink'
               }`}
             >
               .*
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowBatchFill(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-800 hover:bg-blue-100"
-          >
-            <Upload className="h-3.5 w-3.5" />
+          <button type="button" onClick={() => setShowBatchFill(true)} className="aw-btn">
+            <Upload className="h-3.5 w-3.5 text-accent-text" />
             {t.docxBatchFillBtn}
           </button>
 
-          <button
-            type="button"
-            onClick={() =>
-              void handleExportText(
-                exportBookmarksToCsv(
-                  mergedRows.map((r) => ({
-                    name: r.draft.name,
-                    partLabel: r.original.partLabel,
-                    text: r.draft.text,
-                    isTextEditable: r.draft.isTextEditable,
-                    isHidden: r.categories.includes('hidden'),
-                    isProtected: r.categories.includes('protected'),
-                    referenceCount: r.original.references.length,
-                    categories: r.categories,
-                  })),
-                ),
-                `${analysis.fileName.replace(/\.[^.]+$/, '')}_bookmarks.csv`,
-                'CSV',
-                'csv',
-              )
-            }
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            {t.exportCsv}
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              void handleExportText(
-                exportBookmarksToJson(
-                  analysis.fileName,
-                  mergedRows.map((r) => ({
-                    name: r.draft.name,
-                    partLabel: r.original.partLabel,
-                    text: r.draft.text,
-                    isTextEditable: r.draft.isTextEditable,
-                    isHidden: r.categories.includes('hidden'),
-                    isProtected: r.categories.includes('protected'),
-                    referenceCount: r.original.references.length,
-                    categories: r.categories,
-                  })),
-                  analysis.summary,
-                ),
-                `${analysis.fileName.replace(/\.[^.]+$/, '')}_bookmarks.json`,
-                'JSON',
-                'json',
-              )
-            }
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            {t.exportJson}
-          </button>
+          <ExportMenu
+            label={t.exportMenuBtn}
+            items={[
+              {
+                label: t.exportCsv,
+                onClick: () =>
+                  void handleExportText(
+                    exportBookmarksToCsv(
+                      mergedRows.map((r) => ({
+                        name: r.draft.name,
+                        partLabel: r.original.partLabel,
+                        text: r.draft.text,
+                        isTextEditable: r.draft.isTextEditable,
+                        isHidden: r.categories.includes('hidden'),
+                        isProtected: r.categories.includes('protected'),
+                        referenceCount: r.original.references.length,
+                        categories: r.categories,
+                      })),
+                    ),
+                    `${analysis.fileName.replace(/\.[^.]+$/, '')}_bookmarks.csv`,
+                    'CSV',
+                    'csv',
+                  ),
+              },
+              {
+                label: t.exportJson,
+                onClick: () =>
+                  void handleExportText(
+                    exportBookmarksToJson(
+                      analysis.fileName,
+                      mergedRows.map((r) => ({
+                        name: r.draft.name,
+                        partLabel: r.original.partLabel,
+                        text: r.draft.text,
+                        isTextEditable: r.draft.isTextEditable,
+                        isHidden: r.categories.includes('hidden'),
+                        isProtected: r.categories.includes('protected'),
+                        referenceCount: r.original.references.length,
+                        categories: r.categories,
+                      })),
+                      analysis.summary,
+                    ),
+                    `${analysis.fileName.replace(/\.[^.]+$/, '')}_bookmarks.json`,
+                    'JSON',
+                    'json',
+                  ),
+              },
+            ]}
+          />
         </div>
       </div>
 
       {/* Bulk Action Bar */}
       {selectedIds.size > 0 && (
-        <div className="shrink-0 bg-blue-950 text-white px-5 py-2 flex items-center justify-between gap-3 text-xs">
-          <span className="font-medium">{fmt(t.selectedCount, { n: selectedIds.size })}</span>
-          <div className="flex items-center gap-2">
+        <div className="shrink-0 bg-accent-soft border-b border-accent-border text-ink px-4 py-1.5 flex items-center justify-between gap-3 text-xs">
+          <span className="font-semibold text-accent-text tabular-nums">
+            {fmt(t.selectedCount, { n: selectedIds.size })}
+          </span>
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => requestDelete(Array.from(selectedIds))}
-              className="inline-flex items-center gap-1 rounded-md bg-rose-600 hover:bg-rose-500 px-2.5 py-1 font-medium"
+              className="aw-btn aw-btn-danger h-7"
             >
               <Trash2 className="h-3.5 w-3.5" />
               {t.batchDelete}
@@ -822,7 +801,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => setSelectedIds(new Set())}
-              className="text-blue-200 hover:text-white px-2 py-1"
+              className="aw-btn aw-btn-ghost h-7"
             >
               {t.clearSelection}
             </button>
@@ -832,11 +811,11 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
 
       {/* Split Pane */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        <div ref={tableScrollRef} className="flex-1 min-w-0 overflow-auto bg-white">
+        <div ref={tableScrollRef} className="flex-1 min-w-0 overflow-auto bg-surface">
           <table className="w-full text-left border-collapse">
-            <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
+            <thead className="sticky top-0 z-10 bg-subtle border-b border-hairline text-[11px] font-semibold text-ink-muted uppercase tracking-wider">
               <tr>
-                <th className="w-9 px-3 py-2.5">
+                <th className="w-9 px-3 py-2">
                   <input
                     type="checkbox"
                     checked={
@@ -844,7 +823,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
                       filteredRows.every((r) => selectedIds.has(r.draft.id))
                     }
                     onChange={toggleSelectAllVisible}
-                    className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                    className="h-3.5 w-3.5 rounded"
                   />
                 </th>
                 <SortableTh
@@ -852,38 +831,38 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
                   sortKey="name"
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
-                  className="px-3 py-2.5"
+                  className="px-3 py-2"
                 />
                 <SortableTh
                   label={t.docxColLocation}
                   sortKey="location"
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
-                  className="px-3 py-2.5 w-28"
+                  className="px-3 py-2 w-28"
                 />
-                <th className="px-3 py-2.5">{t.docxColPreview}</th>
+                <th className="px-3 py-2">{t.docxColPreview}</th>
                 <SortableTh
                   label={t.colRefs}
                   sortKey="refs"
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
                   align="right"
-                  className="px-3 py-2.5 w-16 text-right"
+                  className="px-3 py-2 w-16 text-right"
                 />
                 <SortableTh
                   label={t.colStatus}
                   sortKey="status"
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
-                  className="px-3 py-2.5 w-40"
+                  className="px-3 py-2 w-40"
                 />
-                <th className="px-3 py-2.5 w-20 text-right">{t.colActions}</th>
+                <th className="px-3 py-2 w-20 text-right">{t.colActions}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
+            <tbody className="divide-y divide-border-subtle text-xs">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-16 text-center text-slate-400">
+                  <td colSpan={7} className="py-16 text-center text-ink-faint">
                     {t.docxNoMatchingBookmarks}
                   </td>
                 </tr>
@@ -900,107 +879,114 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
                     const isChecked = selectedIds.has(row.draft.id);
                     const preview = row.draft.text.replace(/\s+/g, ' ').trim();
                     return (
-                    <tr
-                      key={row.draft.id}
-                      onClick={() => {
-                        setActiveId(row.draft.id);
-                        setInspectorTab('details');
-                      }}
-                      className={`cursor-pointer transition-colors ${
-                        isActive
-                          ? 'bg-blue-50/80'
-                          : isChecked
-                            ? 'bg-slate-50'
-                            : 'hover:bg-slate-50/70'
-                      }`}
-                    >
-                      <td
-                        className="px-3 py-2.5"
-                        onClick={(e) => e.stopPropagation()}
+                      <tr
+                        key={row.draft.id}
+                        onClick={() => {
+                          setActiveId(row.draft.id);
+                          setInspectorTab('details');
+                        }}
+                        className={`cursor-pointer transition-colors ${
+                          isActive
+                            ? 'bg-active'
+                            : isChecked
+                              ? 'bg-subtle/70'
+                              : 'hover:bg-subtle/50'
+                        }`}
                       >
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => {
-                            setSelectedIds((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(row.draft.id)) next.delete(row.draft.id);
-                              else next.add(row.draft.id);
-                              return next;
-                            });
-                          }}
-                          className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
-                        />
-                      </td>
-                      <td className="px-3 py-2.5 font-mono font-medium text-slate-900 max-w-[190px] truncate">
-                        <div className="flex items-center gap-1.5">
-                          <Bookmark className="h-3.5 w-3.5 text-blue-500 shrink-0" />
-                          <span className="truncate">{row.draft.name}</span>
-                          {row.isModified && (
-                            <span
-                              className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0"
-                              title={t.unsavedChanges}
-                            />
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-500 text-[11px] truncate max-w-[110px]">
-                        {row.original.partLabel}
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-600 max-w-[260px] truncate">
-                        {preview || (
-                          <span className="text-slate-400 italic">{t.docxEmptyAnchor}</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums">
-                        <span
-                          className={`inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                            row.original.references.length > 0
-                              ? 'bg-blue-50 text-blue-700'
-                              : 'text-slate-400'
-                          }`}
+                        <td
+                          className="px-3 py-2"
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          {row.original.references.length}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex flex-wrap gap-1">
-                          {row.categories.length === 0 ? (
-                            <span className="inline-flex items-center gap-0.5 text-[11px] text-emerald-600">
-                              <CheckCircle2 className="h-3 w-3" />
-                              OK
-                            </span>
-                          ) : (
-                            row.categories.map(renderBadge)
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => {
+                              setSelectedIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(row.draft.id)) next.delete(row.draft.id);
+                                else next.add(row.draft.id);
+                                return next;
+                              });
+                            }}
+                            className="h-3.5 w-3.5 rounded"
+                          />
+                        </td>
+                        <td className="px-3 py-2 font-mono font-medium text-ink max-w-[190px] truncate">
+                          <div className="flex items-center gap-1.5">
+                            <Bookmark
+                              className="h-3.5 w-3.5 shrink-0"
+                              style={{ color: 'var(--doc-icon)' }}
+                            />
+                            <span className="truncate">{row.draft.name}</span>
+                            {row.isModified && (
+                              <span
+                                className="h-1.5 w-1.5 rounded-full shrink-0"
+                                style={{ backgroundColor: 'var(--status-warn-dot)' }}
+                                title={t.unsavedChanges}
+                              />
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-ink-muted text-[11px] truncate max-w-[110px]">
+                          {row.original.partLabel}
+                        </td>
+                        <td className="px-3 py-2 text-ink-secondary max-w-[260px] truncate">
+                          {preview || (
+                            <span className="text-ink-faint italic">{t.docxEmptyAnchor}</span>
                           )}
-                        </div>
-                      </td>
-                      <td
-                        className="px-3 py-2.5 text-right"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setEditingDraft(row.draft)}
-                            title={t.docxEditTitle}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          <span
+                            className={`inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                              row.original.references.length > 0
+                                ? 'bg-accent-soft text-accent-text'
+                                : 'text-ink-faint'
+                            }`}
                           >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => requestDelete([row.draft.id])}
-                            title={t.batchDelete}
-                            className="rounded p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-600"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                            {row.original.references.length}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex flex-wrap gap-1">
+                            {row.categories.length === 0 ? (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-[11px]"
+                                style={{ color: 'var(--status-ok-text)' }}
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                OK
+                              </span>
+                            ) : (
+                              row.categories.map(renderBadge)
+                            )}
+                          </div>
+                        </td>
+                        <td
+                          className="px-3 py-2 text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditingDraft(row.draft)}
+                              title={t.docxEditTitle}
+                              className="aw-icon-btn"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => requestDelete([row.draft.id])}
+                              title={t.batchDelete}
+                              className="aw-icon-btn aw-icon-btn-danger"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                   {paddingBottom > 0 && (
                     <tr aria-hidden="true">
                       <td colSpan={7} style={{ height: paddingBottom, padding: 0, border: 0 }} />
@@ -1012,166 +998,196 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
           </table>
         </div>
 
-        {/* Right Inspector */}
-        <aside className="w-[380px] shrink-0 border-l border-slate-200 bg-slate-50/60 flex flex-col min-h-0">
-          <div className="shrink-0 flex border-b border-slate-200 bg-white px-2 pt-2 gap-1">
-            <button
-              type="button"
-              onClick={() => setInspectorTab('details')}
-              className={`px-3 py-2 text-xs font-medium border-b-2 transition ${
-                inspectorTab === 'details'
-                  ? 'border-blue-600 text-blue-700'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              {t.inspectorTabDetails}
-            </button>
-            <button
-              type="button"
-              onClick={() => setInspectorTab('dangling')}
-              className={`px-3 py-2 text-xs font-medium border-b-2 transition inline-flex items-center gap-1.5 ${
-                inspectorTab === 'dangling'
-                  ? 'border-rose-600 text-rose-700'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <Link2Off className="h-3.5 w-3.5" />
-              {fmt(t.docxDanglingTab, { n: analysis.danglingReferences.length })}
-            </button>
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            {inspectorTab === 'dangling' ? (
-              <div className="space-y-2.5">
-                {analysis.danglingReferences.length === 0 ? (
-                  <div className="text-center py-10 text-xs text-slate-400">
-                    {t.docxDanglingEmpty}
+        {/* Collapsible & Draggable-Resizable Inspector */}
+        <ResizableInspector
+          open={inspectorOpen}
+          onToggle={() => setInspectorOpen((v) => !v)}
+          collapseTitle={t.toggleInspectorHide}
+          expandTitle={t.toggleInspectorShow}
+          header={
+            <div className="flex items-center gap-1 -mb-px">
+              <button
+                type="button"
+                onClick={() => setInspectorTab('details')}
+                className={`px-2.5 py-2 text-xs font-medium border-b-2 transition cursor-pointer ${
+                  inspectorTab === 'details'
+                    ? 'border-accent text-accent-text'
+                    : 'border-transparent text-ink-muted hover:text-ink'
+                }`}
+              >
+                {t.inspectorTabDetails}
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab('dangling')}
+                className={`px-2.5 py-2 text-xs font-medium border-b-2 transition inline-flex items-center gap-1 cursor-pointer ${
+                  inspectorTab === 'dangling'
+                    ? 'border-accent text-accent-text'
+                    : 'border-transparent text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Link2Off className="h-3.5 w-3.5" />
+                {fmt(t.docxDanglingTab, { n: analysis.danglingReferences.length })}
+              </button>
+            </div>
+          }
+        >
+          {inspectorTab === 'dangling' ? (
+            <div className="space-y-2.5">
+              {analysis.danglingReferences.length === 0 ? (
+                <div className="text-center py-10 text-xs text-ink-faint">
+                  {t.docxDanglingEmpty}
+                </div>
+              ) : (
+                <>
+                  <div
+                    className="rounded-lg border p-3 text-[11px]"
+                    style={{
+                      backgroundColor: 'var(--status-danger-bg)',
+                      borderColor: 'var(--status-danger-border)',
+                      color: 'var(--status-danger-text)',
+                    }}
+                  >
+                    {t.docxDanglingWarn}
                   </div>
-                ) : (
-                  <>
-                    <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-[11px] text-rose-800">
-                      {t.docxDanglingWarn}
-                    </div>
-                    {analysis.danglingReferences.map((d, idx) => (
-                      <div
-                        key={`${d.partPath}_${d.missingBookmarkName}_${idx}`}
-                        className="rounded-lg bg-white border border-rose-200 p-2.5 space-y-1"
-                      >
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="font-mono font-semibold text-rose-700">
-                            {d.missingBookmarkName}
-                          </span>
-                          <span className="text-slate-500">{d.partLabel}</span>
-                        </div>
-                        <div className="font-mono text-[11px] bg-slate-50 rounded px-2 py-1 text-slate-700 break-all">
-                          {d.instruction}
-                        </div>
-                      </div>
-                    ))}
-                  </>
-                )}
-              </div>
-            ) : !activeRow ? (
-              <div className="h-full flex items-center justify-center text-center text-xs text-slate-400 px-6">
-                {t.docxInspectorEmpty}
-              </div>
-            ) : (
-              <>
-                <div className="rounded-xl bg-white border border-slate-200 p-3.5 space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-mono text-sm font-semibold text-slate-900 break-all select-text">
-                        {activeRow.draft.name}
-                      </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">
-                        {t.docxColLocation}:{' '}
-                        <strong className="text-slate-700">{activeRow.original.partLabel}</strong>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setEditingDraft(activeRow.draft)}
-                      className="shrink-0 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                  {analysis.danglingReferences.map((d, idx) => (
+                    <div
+                      key={`${d.partPath}_${d.missingBookmarkName}_${idx}`}
+                      className="rounded-lg bg-surface border p-2.5 space-y-1"
+                      style={{ borderColor: 'var(--status-danger-border)' }}
                     >
-                      {t.docxEditTitle}
-                    </button>
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span
+                          className="font-mono font-semibold"
+                          style={{ color: 'var(--status-danger-text)' }}
+                        >
+                          {d.missingBookmarkName}
+                        </span>
+                        <span className="text-ink-muted">{d.partLabel}</span>
+                      </div>
+                      <div className="font-mono text-[11px] bg-subtle rounded px-2 py-1 text-ink-secondary break-all">
+                        {d.instruction}
+                      </div>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          ) : !activeRow ? (
+            <div className="h-full flex items-center justify-center text-center text-xs text-ink-faint px-6">
+              {t.docxInspectorEmpty}
+            </div>
+          ) : (
+            <>
+              <div className="rounded-lg bg-surface border border-hairline p-3 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-mono text-[13px] font-semibold text-ink break-all select-text">
+                      {activeRow.draft.name}
+                    </div>
+                    <div className="text-[11px] text-ink-muted mt-0.5">
+                      {t.docxColLocation}:{' '}
+                      <strong className="text-ink-secondary">{activeRow.original.partLabel}</strong>
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingDraft(activeRow.draft)}
+                    className="aw-btn h-6 px-2 text-[11px] shrink-0"
+                  >
+                    {t.docxEditTitle}
+                  </button>
+                </div>
 
+                {activeRow.categories.length > 0 && (
                   <div className="flex flex-wrap gap-1">
                     {activeRow.categories.map(renderBadge)}
                   </div>
+                )}
 
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[11px] font-medium text-slate-500">
-                        {t.docxColPreview}
-                      </span>
-                      {activeRow.draft.text && (
-                        <CopyButton
-                          text={activeRow.draft.text}
-                          title={t.copyText}
-                          onCopied={() => onToast(t.copiedToast, 'info')}
-                        />
-                      )}
-                    </div>
-                    <pre className="rounded-lg bg-slate-900 text-sky-200 p-2.5 text-[11px] whitespace-pre-wrap break-all max-h-40 overflow-auto select-text">
-                      {activeRow.draft.text || t.docxEmptyAnchor}
-                    </pre>
-                  </div>
-
-                  {!activeRow.draft.isTextEditable && (
-                    <div className="rounded-lg bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-900 flex items-start gap-1.5">
-                      <Lock className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                      <span>{t.docxCrossStructureReadonly}</span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-semibold text-slate-800">{t.docxReferencesTitle}</h4>
-                    <span className="text-[11px] text-slate-500 tabular-nums">
-                      {activeRow.original.references.length}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] font-medium text-ink-muted">
+                      {t.docxColPreview}
                     </span>
+                    {activeRow.draft.text && (
+                      <CopyButton
+                        text={activeRow.draft.text}
+                        title={t.copyText}
+                        onCopied={() => onToast(t.copiedToast, 'info')}
+                      />
+                    )}
                   </div>
-                  {activeRow.original.references.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-slate-200 bg-white p-4 text-center text-[11px] text-slate-400">
-                      {t.docxNoReferences}
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {activeRow.original.references.map((ref, idx) => {
-                        const before = ref.instruction.slice(0, ref.matchStart);
-                        const hit = ref.instruction.slice(ref.matchStart, ref.matchEnd);
-                        const after = ref.instruction.slice(ref.matchEnd);
-                        return (
-                          <div
-                            key={`${ref.partPath}_${idx}`}
-                            className="rounded-lg bg-white border border-slate-200 p-2.5 space-y-1.5"
-                          >
-                            <div className="flex items-center justify-between text-[11px]">
-                              <span className="font-medium text-slate-800">{ref.partLabel}</span>
-                              <span className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-blue-50 text-blue-700">
-                                {getRefLabel(ref.sourceType)}
-                              </span>
-                            </div>
-                            <div className="font-mono text-[11px] text-slate-700 bg-slate-50 rounded px-2 py-1 break-all">
-                              <span>{before}</span>
-                              <mark className="bg-amber-200 text-slate-950 rounded px-0.5 font-semibold">
-                                {hit}
-                              </mark>
-                              <span>{after}</span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <pre className="rounded-md bg-code text-sky-200 p-2.5 text-[11px] whitespace-pre-wrap break-all max-h-40 overflow-auto select-text">
+                    {activeRow.draft.text || t.docxEmptyAnchor}
+                  </pre>
                 </div>
-              </>
-            )}
-          </div>
-        </aside>
+
+                {!activeRow.draft.isTextEditable && (
+                  <div
+                    className="rounded-md border p-2.5 text-[11px] flex items-start gap-1.5"
+                    style={{
+                      backgroundColor: 'var(--status-warn-bg)',
+                      borderColor: 'var(--status-warn-border)',
+                      color: 'var(--status-warn-text)',
+                    }}
+                  >
+                    <Lock className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    <span>{t.docxCrossStructureReadonly}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-semibold text-ink">{t.docxReferencesTitle}</h4>
+                  <span className="text-[11px] text-ink-muted tabular-nums">
+                    {activeRow.original.references.length}
+                  </span>
+                </div>
+                {activeRow.original.references.length === 0 ? (
+                  <div className="rounded-lg border border-hairline bg-surface p-3.5 text-center text-[11px] text-ink-faint">
+                    {t.docxNoReferences}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {activeRow.original.references.map((ref, idx) => {
+                      const before = ref.instruction.slice(0, ref.matchStart);
+                      const hit = ref.instruction.slice(ref.matchStart, ref.matchEnd);
+                      const after = ref.instruction.slice(ref.matchEnd);
+                      return (
+                        <div
+                          key={`${ref.partPath}_${idx}`}
+                          className="rounded-lg bg-surface border border-hairline p-2.5 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-medium text-ink">{ref.partLabel}</span>
+                            <span className="aw-badge aw-badge-info">
+                              {getRefLabel(ref.sourceType)}
+                            </span>
+                          </div>
+                          <div className="font-mono text-[11px] text-ink-secondary bg-subtle rounded px-2 py-1 break-all">
+                            <span>{before}</span>
+                            <mark
+                              className="rounded px-0.5 font-semibold"
+                              style={{
+                                backgroundColor: 'var(--status-warn-border)',
+                                color: '#101828',
+                              }}
+                            >
+                              {hit}
+                            </mark>
+                            <span>{after}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </ResizableInspector>
       </div>
 
       {/* Edit & Value Fill Modal */}
@@ -1204,12 +1220,26 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
           onConfirm={() => executeDelete(pendingDeleteIds)}
         >
           {pendingDeleteStats.protectedCount > 0 && (
-            <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-rose-800">
+            <div
+              className="rounded-lg border p-3"
+              style={{
+                backgroundColor: 'var(--status-danger-bg)',
+                borderColor: 'var(--status-danger-border)',
+                color: 'var(--status-danger-text)',
+              }}
+            >
               {fmt(t.docxDangerDeleteProtected, { n: pendingDeleteStats.protectedCount })}
             </div>
           )}
           {pendingDeleteStats.referencedCount > 0 && (
-            <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-amber-900">
+            <div
+              className="rounded-lg border p-3"
+              style={{
+                backgroundColor: 'var(--status-warn-bg)',
+                borderColor: 'var(--status-warn-border)',
+                color: 'var(--status-warn-text)',
+              }}
+            >
               {fmt(t.docxDangerDeleteReferenced, { n: pendingDeleteStats.referencedCount })}
             </div>
           )}
@@ -1246,20 +1276,20 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
           ariaLabel={t.docxBatchFillTitle}
           maxWidthClass="max-w-xl"
         >
-          <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
-            <h3 className="text-sm font-semibold text-slate-900">{t.docxBatchFillTitle}</h3>
+          <div className="flex items-center justify-between px-4 py-3 border-b border-hairline bg-subtle/60">
+            <h3 className="text-[13px] font-semibold text-ink">{t.docxBatchFillTitle}</h3>
             <button
               type="button"
               onClick={() => setShowBatchFill(false)}
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-200/70"
+              className="aw-icon-btn"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
-          <div className="p-5 space-y-4 text-xs overflow-y-auto">
-            <p className="text-slate-600 leading-relaxed">{t.docxBatchFillHint}</p>
-            <label className="inline-flex items-center gap-2 rounded-lg border border-dashed border-blue-400 bg-blue-50/60 px-4 py-2 font-medium text-blue-800 cursor-pointer hover:bg-blue-50">
-              <Upload className="h-4 w-4" />
+          <div className="p-4 space-y-4 text-xs overflow-y-auto">
+            <p className="text-ink-secondary leading-relaxed">{t.docxBatchFillHint}</p>
+            <label className="aw-btn aw-btn-soft h-8 px-3.5 cursor-pointer">
+              <Upload className="h-3.5 w-3.5" />
               <span>{fillFileName || t.importPickFile}</span>
               <input
                 type="file"
@@ -1282,7 +1312,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
 
             {fillRows.length > 0 && (
               <div className="space-y-2">
-                <div className="font-medium text-slate-800">
+                <div className="font-medium text-ink">
                   {fmt(t.docxBatchFillMatched, {
                     matched: matchedFillCount,
                     total: fillRows.length,
@@ -1292,26 +1322,26 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
                   items={fillRows}
                   estimateSize={36}
                   maxHeightClass="max-h-52"
-                  className="border border-slate-200 rounded-lg"
+                  className="border border-hairline rounded-lg bg-surface"
                   getKey={(row, idx) => `${row.name}_${idx}`}
                   renderItem={(row) => (
-                    <div className="px-3 py-2 flex justify-between gap-2 border-b border-slate-100">
-                      <span className="font-mono font-medium text-slate-900 shrink-0">
+                    <div className="px-3 py-2 flex justify-between gap-2 border-b border-border-subtle">
+                      <span className="font-mono font-medium text-ink shrink-0">
                         {row.name}
                         {row.newName ? ` → ${row.newName}` : ''}
                       </span>
-                      <span className="text-slate-600 truncate">{row.text ?? ''}</span>
+                      <span className="text-ink-muted truncate">{row.text ?? ''}</span>
                     </div>
                   )}
                 />
               </div>
             )}
           </div>
-          <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 bg-slate-50/70">
+          <div className="flex items-center justify-end gap-2 px-4 py-2.5 border-t border-hairline bg-subtle/60">
             <button
               type="button"
               onClick={() => setShowBatchFill(false)}
-              className="rounded-lg border border-slate-200 bg-white px-4 py-1.5 text-xs font-medium text-slate-700"
+              className="aw-btn"
             >
               {t.cancel}
             </button>
@@ -1319,7 +1349,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
               type="button"
               disabled={matchedFillCount === 0}
               onClick={handleApplyBatchFill}
-              className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-40"
+              className="aw-btn aw-btn-primary"
             >
               {t.docxBatchFillApply} ({matchedFillCount})
             </button>
@@ -1337,19 +1367,19 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
           onCancel={() => setShowSaveModal(false)}
           onConfirm={() => void handleSaveExport()}
         >
-          <p className="text-slate-500">{t.saveSummarySubtitle}</p>
-          <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 flex justify-between">
+          <p className="text-ink-muted">{t.saveSummarySubtitle}</p>
+          <div className="grid grid-cols-3 gap-2 tabular-nums">
+            <div className="rounded-lg bg-subtle border border-hairline px-3 py-2 flex justify-between">
               <span>{t.saveSummaryRemoved}</span>
-              <strong className="text-rose-700">-{diffStats.removed}</strong>
+              <strong style={{ color: 'var(--status-danger-text)' }}>-{diffStats.removed}</strong>
             </div>
-            <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 flex justify-between">
+            <div className="rounded-lg bg-subtle border border-hairline px-3 py-2 flex justify-between">
               <span>{t.saveSummaryRenamed}</span>
-              <strong className="text-indigo-700">{diffStats.renamed}</strong>
+              <strong style={{ color: 'var(--status-info-text)' }}>{diffStats.renamed}</strong>
             </div>
-            <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 flex justify-between">
+            <div className="rounded-lg bg-subtle border border-hairline px-3 py-2 flex justify-between">
               <span>{t.docxSaveSummaryFilled}</span>
-              <strong className="text-blue-700">{diffStats.filled}</strong>
+              <strong className="text-accent-text">{diffStats.filled}</strong>
             </div>
           </div>
           {isTauriRuntime() && analysis.filePath && (
@@ -1362,13 +1392,13 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
                   setCreateBackupOnOverwrite(checked);
                   savePreferences({ createBackupOnOverwrite: checked });
                 }}
-                className="h-4 w-4 mt-0.5 rounded border-slate-300 text-blue-600"
+                className="h-4 w-4 mt-0.5 rounded"
               />
-              <span className="text-slate-700">{t.saveCreateBackupLabel}</span>
+              <span className="text-ink-secondary">{t.saveCreateBackupLabel}</span>
             </label>
           )}
           {(diffStats.renamed > 0 || diffStats.filled > 0) && (
-            <div className="text-[11px] text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
+            <div className="text-[11px] text-accent-text bg-accent-soft border border-accent-border rounded-lg px-3 py-2">
               {t.docxSaveSummaryUpdateFields}
             </div>
           )}

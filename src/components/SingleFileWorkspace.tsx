@@ -53,6 +53,8 @@ import { ImportModal } from './ImportModal';
 import { NameEditModal } from './NameEditModal';
 import { SmartCleanModal } from './SmartCleanModal';
 import { CopyButton } from './shared/CopyButton';
+import { ExportMenu } from './shared/ExportMenu';
+import { ResizableInspector } from './shared/ResizableInspector';
 import {
   SortableTh,
   nextSortState,
@@ -94,10 +96,10 @@ function formatBytes(size: number): string {
   return `${(size / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function getHealthTone(score: number): string {
-  if (score >= 85) return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-  if (score >= 60) return 'bg-amber-50 text-amber-700 border-amber-200';
-  return 'bg-rose-50 text-rose-700 border-rose-200';
+function getHealthBadgeClass(score: number): string {
+  if (score >= 85) return 'aw-badge aw-badge-ok';
+  if (score >= 60) return 'aw-badge aw-badge-warn';
+  return 'aw-badge aw-badge-danger';
 }
 
 export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
@@ -126,6 +128,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
   const [search, setSearch] = useState('');
   const [regexMode, setRegexMode] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<'details' | 'external'>('details');
+  const [inspectorOpen, setInspectorOpen] = useState(true);
 
   const [editModal, setEditModal] = useState<{ mode: 'add' | 'edit'; draft?: DefinedNameDraft } | null>(
     null,
@@ -604,65 +607,44 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
     switch (cat) {
       case 'error':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-rose-100 text-rose-700"
-          >
+          <span key={cat} className="aw-badge aw-badge-danger">
             {t.filterError}
           </span>
         );
       case 'external':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-orange-100 text-orange-800"
-          >
+          <span key={cat} className="aw-badge aw-badge-orange">
             {t.filterExternal}
           </span>
         );
       case 'hidden':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-purple-100 text-purple-700"
-          >
+          <span key={cat} className="aw-badge aw-badge-purple">
             {t.filterHidden}
           </span>
         );
       case 'unused':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-600"
-          >
+          <span key={cat} className="aw-badge aw-badge-neutral">
             {t.filterUnused}
           </span>
         );
       case 'conflict':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-100 text-amber-800"
-          >
+          <span key={cat} className="aw-badge aw-badge-warn">
             {t.filterConflict}
           </span>
         );
       case 'builtin':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium bg-sky-100 text-sky-700"
-          >
+          <span key={cat} className="aw-badge aw-badge-info">
             <Shield className="h-2.5 w-2.5" />
             {t.filterBuiltin}
           </span>
         );
       case 'dynamicRef':
         return (
-          <span
-            key={cat}
-            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-100 text-amber-900 border border-amber-300/60"
-          >
+          <span key={cat} className="aw-badge aw-badge-warn">
             <AlertTriangle className="h-2.5 w-2.5" />
             {t.filterDynamicRef}
           </span>
@@ -719,71 +701,63 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
     };
   }, [pendingDeleteIds, mergedRows]);
 
-  const filterTabs: Array<{ key: FilterKey; label: string; dotColor?: string }> = [
+  const filterTabs: Array<{ key: FilterKey; label: string; dotVar?: string }> = [
     { key: 'all', label: t.filterAll },
-    { key: 'error', label: t.filterError, dotColor: 'bg-rose-500' },
-    { key: 'external', label: t.filterExternal, dotColor: 'bg-orange-500' },
-    { key: 'hidden', label: t.filterHidden, dotColor: 'bg-purple-500' },
-    { key: 'dynamicRef', label: t.filterDynamicRef, dotColor: 'bg-amber-600' },
-    { key: 'unused', label: t.filterUnused, dotColor: 'bg-slate-400' },
-    { key: 'conflict', label: t.filterConflict, dotColor: 'bg-amber-500' },
-    { key: 'builtin', label: t.filterBuiltin, dotColor: 'bg-sky-500' },
+    { key: 'error', label: t.filterError, dotVar: 'var(--status-danger-dot)' },
+    { key: 'external', label: t.filterExternal, dotVar: 'var(--status-orange-dot)' },
+    { key: 'hidden', label: t.filterHidden, dotVar: 'var(--status-purple-dot)' },
+    { key: 'dynamicRef', label: t.filterDynamicRef, dotVar: 'var(--status-warn-dot)' },
+    { key: 'unused', label: t.filterUnused, dotVar: 'var(--text-faint)' },
+    { key: 'conflict', label: t.filterConflict, dotVar: 'var(--status-warn-dot)' },
+    { key: 'builtin', label: t.filterBuiltin, dotVar: 'var(--status-info-dot)' },
   ];
 
   return (
-    <div className="flex flex-col h-full min-h-0">
-      {/* Top File Summary & Action Bar */}
-      <div className="shrink-0 bg-white border-b border-slate-200 px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="h-9 w-9 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
-            <FileSpreadsheet className="h-5 w-5 text-emerald-600" />
+    <div className="flex flex-col h-full min-h-0 bg-canvas">
+      {/* Compact File Summary & Primary Action Strip */}
+      <div className="shrink-0 bg-surface border-b border-hairline px-4 py-2 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="h-8 w-8 rounded-md bg-accent-soft border border-accent-border flex items-center justify-center shrink-0">
+            <FileSpreadsheet className="h-4 w-4 text-accent-text" />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-sm font-semibold text-slate-900 truncate max-w-md">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <h2 className="text-[13px] font-semibold text-ink truncate max-w-md">
                 {analysis.fileName}
               </h2>
-              <span
-                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${getHealthTone(
-                  analysis.healthScore,
-                )}`}
-              >
+              <span className={getHealthBadgeClass(analysis.healthScore)}>
                 {t.healthScore} {analysis.healthScore}
               </span>
               {analysis.hasMacros && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                <span className="aw-badge aw-badge-info">
                   <Shield className="h-3 w-3" />
                   {t.macrosProtected}
                 </span>
               )}
               {diffStats.hasChanges && (
-                <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                  {t.unsavedChanges}
-                </span>
+                <span className="aw-badge aw-badge-warn">{t.unsavedChanges}</span>
               )}
             </div>
-            <div className="text-[11px] text-slate-500 flex items-center gap-2.5 mt-0.5">
+            <div className="text-[11px] text-ink-muted flex items-center gap-2 mt-0.5 tabular-nums">
               <span>{formatBytes(analysis.fileSize)}</span>
-              <span>·</span>
+              <span className="text-ink-faint">·</span>
               <span>
                 {analysis.sheets.length} {t.sheetsCount}
               </span>
               {analysis.filePath && (
                 <>
-                  <span>·</span>
-                  <span className="truncate max-w-sm font-mono">{analysis.filePath}</span>
+                  <span className="text-ink-faint">·</span>
+                  <span className="truncate max-w-sm font-mono text-ink-faint">
+                    {analysis.filePath}
+                  </span>
                 </>
               )}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={onOpenFile}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button type="button" onClick={onOpenFile} className="aw-btn">
             {t.openFile}
           </button>
 
@@ -791,19 +765,17 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => openInSystemApp(analysis.filePath!)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="aw-btn"
             >
-              <ExternalLink className="h-3.5 w-3.5" />
+              <ExternalLink className="h-3.5 w-3.5 text-ink-muted" />
               {t.openWithSystem}
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={handleSmartClean}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
+          <div className="h-4 w-px bg-hairline mx-0.5" />
+
+          <button type="button" onClick={handleSmartClean} className="aw-btn">
+            <Sparkles className="h-3.5 w-3.5 text-accent-text" />
             {t.smartClean}
           </button>
 
@@ -816,20 +788,20 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                   false,
                 )
               }
-              className="inline-flex items-center gap-1 rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-1.5 text-xs font-medium text-purple-800 hover:bg-purple-100"
+              className="aw-btn"
             >
-              <Eye className="h-3.5 w-3.5" />
+              <Eye className="h-3.5 w-3.5 text-ink-muted" />
               {t.unhideAll}
             </button>
           )}
 
-          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden">
+          <div className="inline-flex items-center rounded-md border border-strong bg-surface overflow-hidden h-[28px]">
             <button
               type="button"
               disabled={!history.canUndo}
               onClick={handleUndo}
               title={`${t.undo} (Ctrl+Z)`}
-              className="p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-35 disabled:cursor-not-allowed"
+              className="px-2 h-full text-ink-secondary hover:bg-subtle hover:text-ink disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
             >
               <Undo2 className="h-3.5 w-3.5" />
             </button>
@@ -838,7 +810,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
               disabled={!history.canRedo}
               onClick={handleRedo}
               title={`${t.redo} (Ctrl+Y)`}
-              className="p-1.5 border-l border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35 disabled:cursor-not-allowed"
+              className="px-2 h-full border-l border-strong text-ink-secondary hover:bg-subtle hover:text-ink disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
             >
               <Redo2 className="h-3.5 w-3.5" />
             </button>
@@ -851,9 +823,9 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                 history.commit({ drafts: entriesToDrafts(analysis.names), inlineDeletedIds: [] });
                 setSelectedIds(new Set());
               }}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              className="aw-btn"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <RotateCcw className="h-3.5 w-3.5 text-ink-muted" />
               {t.resetChanges}
             </button>
           )}
@@ -861,7 +833,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setShowSaveModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700"
+            className="aw-btn aw-btn-primary"
           >
             <Download className="h-3.5 w-3.5" />
             {t.saveAsNew}
@@ -871,16 +843,23 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
 
       {/* Open-in-App Warning Banner (bypassed lock read) */}
       {isOpenInApp && (
-        <div className="shrink-0 bg-amber-50 border-b border-amber-200 px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+        <div
+          className="shrink-0 border-b px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+          style={{
+            backgroundColor: 'var(--status-warn-bg)',
+            borderColor: 'var(--status-warn-border)',
+            color: 'var(--status-warn-text)',
+          }}
+        >
           <div className="flex items-center gap-2 min-w-0">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span>{t.openInAppWarning}</span>
           </div>
           {isTauriRuntime() && onSwitchToLive && (
             <button
               type="button"
               onClick={onSwitchToLive}
-              className="shrink-0 rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700"
+              className="aw-btn aw-btn-primary h-6 text-[11px]"
             >
               {t.switchToLiveBtn}
             </button>
@@ -890,11 +869,18 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
 
       {/* PivotTable Warning Banner after save */}
       {pivotWarnings.length > 0 && (
-        <div className="shrink-0 bg-amber-50 border-b border-amber-200 px-5 py-2 flex items-start justify-between gap-3 text-xs text-amber-950">
+        <div
+          className="shrink-0 border-b px-4 py-2 flex items-start justify-between gap-3 text-xs"
+          style={{
+            backgroundColor: 'var(--status-warn-bg)',
+            borderColor: 'var(--status-warn-border)',
+            color: 'var(--status-warn-text)',
+          }}
+        >
           <div className="flex items-start gap-2 min-w-0">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
             <div className="space-y-0.5 select-text">
-              <div className="font-semibold text-amber-900">{t.savePivotWarningsTitle}</div>
+              <div className="font-semibold">{t.savePivotWarningsTitle}</div>
               <ul className="list-disc pl-4 space-y-0.5 text-[11px] font-mono">
                 {pivotWarnings.map((w, idx) => (
                   <li key={idx}>{w}</li>
@@ -905,7 +891,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setPivotWarnings([])}
-            className="shrink-0 rounded px-1.5 py-0.5 text-amber-700 hover:bg-amber-100"
+            className="aw-icon-btn shrink-0"
             aria-label={t.close}
           >
             ×
@@ -913,9 +899,9 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Filter Pills + Search + Toolbar */}
-      <div className="shrink-0 bg-slate-50/80 border-b border-slate-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-1.5 flex-wrap">
+      {/* Compact Filter Pills + Search + Secondary Tools Strip */}
+      <div className="shrink-0 bg-subtle/70 border-b border-hairline px-4 py-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1 flex-wrap">
           {filterTabs.map((tab) => {
             const count = filterCounts[tab.key];
             const active = filter === tab.key;
@@ -924,31 +910,28 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                 key={tab.key}
                 type="button"
                 onClick={() => setFilter(tab.key)}
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition border ${
+                className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-medium transition border cursor-pointer ${
                   active
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                    ? 'bg-accent-soft text-accent-text border-accent-border'
+                    : 'bg-surface text-ink-secondary border-hairline hover:border-strong hover:text-ink'
                 }`}
               >
-                {tab.dotColor && (
-                  <span className={`h-1.5 w-1.5 rounded-full ${tab.dotColor}`} />
+                {tab.dotVar && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: tab.dotVar }}
+                  />
                 )}
                 <span>{tab.label}</span>
-                <span
-                  className={`text-[11px] tabular-nums ${
-                    active ? 'text-slate-300' : 'text-slate-400'
-                  }`}
-                >
-                  {count}
-                </span>
+                <span className="text-[11px] tabular-nums text-ink-muted">{count}</span>
               </button>
             );
           })}
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <div className="relative">
-            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Search className="h-3.5 w-3.5 text-ink-faint absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               ref={searchInputRef}
               type="text"
@@ -956,20 +939,18 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.searchPlaceholder}
               title={regexInvalid ? t.invalidRegexHint : undefined}
-              className={`w-56 rounded-lg border bg-white pl-8 pr-14 py-1.5 text-xs focus:outline-none focus:ring-2 ${
-                regexInvalid
-                  ? 'border-rose-400 text-rose-700 focus:border-rose-500 focus:ring-rose-500/20'
-                  : 'border-slate-200 focus:border-emerald-500 focus:ring-emerald-500/20'
+              className={`aw-input h-[28px] w-52 pl-8 pr-11 ${
+                regexInvalid ? 'aw-input-danger' : ''
               }`}
             />
             <button
               type="button"
               onClick={() => setRegexMode((v) => !v)}
               title="Regex"
-              className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-[10px] font-mono font-semibold border ${
+              className={`absolute right-1 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-[10px] font-mono font-semibold border cursor-pointer transition ${
                 regexMode
-                  ? 'bg-emerald-600 text-white border-emerald-600'
-                  : 'bg-slate-100 text-slate-500 border-slate-200 hover:text-slate-800'
+                  ? 'bg-accent text-accent-fg border-accent'
+                  : 'bg-subtle text-ink-muted border-hairline hover:text-ink'
               }`}
             >
               .*
@@ -979,109 +960,103 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setEditModal({ mode: 'add' })}
-            className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+            className="aw-btn"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-3.5 w-3.5 text-accent-text" />
             {t.addName}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowImport(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <Upload className="h-3.5 w-3.5" />
+          <button type="button" onClick={() => setShowImport(true)} className="aw-btn">
+            <Upload className="h-3.5 w-3.5 text-ink-muted" />
             {t.importNames}
           </button>
 
-          <button
-            type="button"
-            onClick={() =>
-              void handleExportText(
-                exportRowsToCsv(
-                  mergedRows.map((r) => ({
-                    name: r.draft.name,
-                    scopeName: r.scopeName,
-                    refersTo: r.draft.refersTo,
-                    hidden: r.draft.hidden,
-                    isBuiltIn: r.isBuiltIn,
-                    referenceCount: r.references.length,
-                    categories: r.categories,
-                    comment: r.draft.comment,
-                  })),
-                ),
-                `${analysis.fileName.replace(/\.[^.]+$/, '')}_names.csv`,
-                'CSV',
-                'csv',
-              )
-            }
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            {t.exportCsv}
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              void handleExportText(
-                exportRowsToJson(
-                  analysis.fileName,
-                  mergedRows.map((r) => ({
-                    name: r.draft.name,
-                    scopeName: r.scopeName,
-                    refersTo: r.draft.refersTo,
-                    hidden: r.draft.hidden,
-                    isBuiltIn: r.isBuiltIn,
-                    referenceCount: r.references.length,
-                    categories: r.categories,
-                    comment: r.draft.comment,
-                  })),
-                ),
-                `${analysis.fileName.replace(/\.[^.]+$/, '')}_names.json`,
-                'JSON',
-                'json',
-              )
-            }
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            {t.exportJson}
-          </button>
+          <ExportMenu
+            label={t.exportMenuBtn}
+            items={[
+              {
+                label: t.exportCsv,
+                onClick: () =>
+                  void handleExportText(
+                    exportRowsToCsv(
+                      mergedRows.map((r) => ({
+                        name: r.draft.name,
+                        scopeName: r.scopeName,
+                        refersTo: r.draft.refersTo,
+                        hidden: r.draft.hidden,
+                        isBuiltIn: r.isBuiltIn,
+                        referenceCount: r.references.length,
+                        categories: r.categories,
+                        comment: r.draft.comment,
+                      })),
+                    ),
+                    `${analysis.fileName.replace(/\.[^.]+$/, '')}_names.csv`,
+                    'CSV',
+                    'csv',
+                  ),
+              },
+              {
+                label: t.exportJson,
+                onClick: () =>
+                  void handleExportText(
+                    exportRowsToJson(
+                      analysis.fileName,
+                      mergedRows.map((r) => ({
+                        name: r.draft.name,
+                        scopeName: r.scopeName,
+                        refersTo: r.draft.refersTo,
+                        hidden: r.draft.hidden,
+                        isBuiltIn: r.isBuiltIn,
+                        referenceCount: r.references.length,
+                        categories: r.categories,
+                        comment: r.draft.comment,
+                      })),
+                    ),
+                    `${analysis.fileName.replace(/\.[^.]+$/, '')}_names.json`,
+                    'JSON',
+                    'json',
+                  ),
+              },
+            ]}
+          />
         </div>
       </div>
 
       {/* Bulk Action Bar when items selected */}
       {selectedIds.size > 0 && (
-        <div className="shrink-0 bg-emerald-950 text-white px-5 py-2 flex items-center justify-between gap-3 text-xs">
-          <span className="font-medium">{fmt(t.selectedCount, { n: selectedIds.size })}</span>
-          <div className="flex items-center gap-2">
+        <div className="shrink-0 bg-accent-soft border-b border-accent-border text-ink px-4 py-1.5 flex items-center justify-between gap-3 text-xs">
+          <span className="font-semibold text-accent-text tabular-nums">
+            {fmt(t.selectedCount, { n: selectedIds.size })}
+          </span>
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setShowBatchRename(true)}
-              className="inline-flex items-center gap-1 rounded-md bg-white/10 hover:bg-white/20 px-2.5 py-1 font-medium"
+              className="aw-btn h-7"
             >
-              <Wand2 className="h-3.5 w-3.5" />
+              <Wand2 className="h-3.5 w-3.5 text-ink-muted" />
               {t.batchRename}
             </button>
             <button
               type="button"
               onClick={() => handleToggleVisibility(Array.from(selectedIds), false)}
-              className="inline-flex items-center gap-1 rounded-md bg-white/10 hover:bg-white/20 px-2.5 py-1 font-medium"
+              className="aw-btn h-7"
             >
-              <Eye className="h-3.5 w-3.5" />
+              <Eye className="h-3.5 w-3.5 text-ink-muted" />
               {t.batchShow}
             </button>
             <button
               type="button"
               onClick={() => handleToggleVisibility(Array.from(selectedIds), true)}
-              className="inline-flex items-center gap-1 rounded-md bg-white/10 hover:bg-white/20 px-2.5 py-1 font-medium"
+              className="aw-btn h-7"
             >
-              <EyeOff className="h-3.5 w-3.5" />
+              <EyeOff className="h-3.5 w-3.5 text-ink-muted" />
               {t.batchHide}
             </button>
             <button
               type="button"
               onClick={() => requestDelete(Array.from(selectedIds))}
-              className="inline-flex items-center gap-1 rounded-md bg-rose-600 hover:bg-rose-500 px-2.5 py-1 font-medium"
+              className="aw-btn aw-btn-danger h-7"
             >
               <Trash2 className="h-3.5 w-3.5" />
               {t.batchDelete}
@@ -1089,7 +1064,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => setSelectedIds(new Set())}
-              className="text-emerald-200 hover:text-white px-2 py-1"
+              className="aw-btn aw-btn-ghost h-7"
             >
               {t.clearSelection}
             </button>
@@ -1097,14 +1072,14 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Split Pane: Left Table + Right Reference Inspector */}
+      {/* Split Pane: Left Table + Collapsible & Resizable Reference Inspector */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left: Names Table */}
-        <div ref={tableScrollRef} className="flex-1 min-w-0 overflow-auto bg-white">
+        <div ref={tableScrollRef} className="flex-1 min-w-0 overflow-auto bg-surface">
           <table className="w-full text-left border-collapse">
-            <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
+            <thead className="sticky top-0 z-10 bg-subtle border-b border-hairline text-[11px] font-semibold text-ink-muted uppercase tracking-wider">
               <tr>
-                <th className="w-9 px-3 py-2.5">
+                <th className="w-9 px-3 py-2">
                   <input
                     type="checkbox"
                     checked={
@@ -1112,7 +1087,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                       filteredRows.every((r) => selectedIds.has(r.draft.id))
                     }
                     onChange={toggleSelectAllVisible}
-                    className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"
+                    className="h-3.5 w-3.5 rounded"
                   />
                 </th>
                 <SortableTh
@@ -1120,38 +1095,38 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                   sortKey="name"
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
-                  className="px-3 py-2.5"
+                  className="px-3 py-2"
                 />
                 <SortableTh
                   label={t.colScope}
                   sortKey="scope"
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
-                  className="px-3 py-2.5 w-28"
+                  className="px-3 py-2 w-28"
                 />
-                <th className="px-3 py-2.5">{t.colRefersTo}</th>
+                <th className="px-3 py-2">{t.colRefersTo}</th>
                 <SortableTh
                   label={t.colRefs}
                   sortKey="refs"
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
                   align="right"
-                  className="px-3 py-2.5 w-16 text-right"
+                  className="px-3 py-2 w-16 text-right"
                 />
                 <SortableTh
                   label={t.colStatus}
                   sortKey="status"
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
-                  className="px-3 py-2.5 w-40"
+                  className="px-3 py-2 w-40"
                 />
-                <th className="px-3 py-2.5 w-24 text-right">{t.colActions}</th>
+                <th className="px-3 py-2 w-24 text-right">{t.colActions}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
+            <tbody className="divide-y divide-border-subtle text-xs">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-16 text-center text-slate-400">
+                  <td colSpan={7} className="py-16 text-center text-ink-faint">
                     {t.noMatchingNames}
                   </td>
                 </tr>
@@ -1167,120 +1142,127 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                     const isActive = row.draft.id === activeId;
                     const isChecked = selectedIds.has(row.draft.id);
                     return (
-                    <tr
-                      key={row.draft.id}
-                      onClick={() => {
-                        setActiveId(row.draft.id);
-                        setInspectorTab('details');
-                      }}
-                      className={`cursor-pointer transition-colors ${
-                        isActive
-                          ? 'bg-emerald-50/80'
-                          : isChecked
-                            ? 'bg-slate-50'
-                            : 'hover:bg-slate-50/70'
-                      }`}
-                    >
-                      <td
-                        className="px-3 py-2.5"
-                        onClick={(e) => {
-                          e.stopPropagation();
+                      <tr
+                        key={row.draft.id}
+                        onClick={() => {
+                          setActiveId(row.draft.id);
+                          setInspectorTab('details');
                         }}
+                        className={`cursor-pointer transition-colors ${
+                          isActive
+                            ? 'bg-active'
+                            : isChecked
+                              ? 'bg-subtle/70'
+                              : 'hover:bg-subtle/50'
+                        }`}
                       >
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => {
-                            setSelectedIds((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(row.draft.id)) next.delete(row.draft.id);
-                              else next.add(row.draft.id);
-                              return next;
-                            });
+                        <td
+                          className="px-3 py-2"
+                          onClick={(e) => {
+                            e.stopPropagation();
                           }}
-                          className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"
-                        />
-                      </td>
-                      <td className="px-3 py-2.5 font-mono font-medium text-slate-900 max-w-[200px] truncate">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate">{row.draft.name}</span>
-                          {row.isModified && (
-                            <span
-                              className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0"
-                              title={t.unsavedChanges}
-                            />
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-600 truncate max-w-[120px]">
-                        {row.scopeName}
-                      </td>
-                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 max-w-[260px] truncate">
-                        ={row.draft.refersTo}
-                      </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums">
-                        <span
-                          className={`inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                            row.references.length > 0
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'text-slate-400'
-                          }`}
                         >
-                          {row.references.length}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex flex-wrap gap-1">
-                          {row.categories.length === 0 ? (
-                            <span className="inline-flex items-center gap-0.5 text-[11px] text-emerald-600">
-                              <CheckCircle2 className="h-3 w-3" />
-                              OK
-                            </span>
-                          ) : (
-                            row.categories.map(renderCategoryBadge)
-                          )}
-                        </div>
-                      </td>
-                      <td
-                        className="px-3 py-2.5 text-right"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setEditModal({ mode: 'edit', draft: row.draft })}
-                            title={t.editNameTitle}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleToggleVisibility([row.draft.id], !row.draft.hidden)
-                            }
-                            title={row.draft.hidden ? t.batchShow : t.batchHide}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
-                          >
-                            {row.draft.hidden ? (
-                              <EyeOff className="h-3.5 w-3.5 text-purple-600" />
-                            ) : (
-                              <Eye className="h-3.5 w-3.5" />
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => {
+                              setSelectedIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(row.draft.id)) next.delete(row.draft.id);
+                                else next.add(row.draft.id);
+                                return next;
+                              });
+                            }}
+                            className="h-3.5 w-3.5 rounded"
+                          />
+                        </td>
+                        <td className="px-3 py-2 font-mono font-medium text-ink max-w-[200px] truncate">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate">{row.draft.name}</span>
+                            {row.isModified && (
+                              <span
+                                className="h-1.5 w-1.5 rounded-full shrink-0"
+                                style={{ backgroundColor: 'var(--status-warn-dot)' }}
+                                title={t.unsavedChanges}
+                              />
                             )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => requestDelete([row.draft.id])}
-                            title={t.batchDelete}
-                            className="rounded p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-600"
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-ink-secondary truncate max-w-[120px]">
+                          {row.scopeName}
+                        </td>
+                        <td className="px-3 py-2 font-mono text-[11px] text-ink-muted max-w-[280px] truncate">
+                          ={row.draft.refersTo}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          <span
+                            className={`inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                              row.references.length > 0
+                                ? 'bg-accent-soft text-accent-text'
+                                : 'text-ink-faint'
+                            }`}
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                            {row.references.length}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex flex-wrap gap-1">
+                            {row.categories.length === 0 ? (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-[11px]"
+                                style={{ color: 'var(--status-ok-text)' }}
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                OK
+                              </span>
+                            ) : (
+                              row.categories.map(renderCategoryBadge)
+                            )}
+                          </div>
+                        </td>
+                        <td
+                          className="px-3 py-2 text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditModal({ mode: 'edit', draft: row.draft })}
+                              title={t.editNameTitle}
+                              className="aw-icon-btn"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleToggleVisibility([row.draft.id], !row.draft.hidden)
+                              }
+                              title={row.draft.hidden ? t.batchShow : t.batchHide}
+                              className="aw-icon-btn"
+                            >
+                              {row.draft.hidden ? (
+                                <EyeOff
+                                  className="h-3.5 w-3.5"
+                                  style={{ color: 'var(--status-purple-dot)' }}
+                                />
+                              ) : (
+                                <Eye className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => requestDelete([row.draft.id])}
+                              title={t.batchDelete}
+                              className="aw-icon-btn aw-icon-btn-danger"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                   {paddingBottom > 0 && (
                     <tr aria-hidden="true">
                       <td colSpan={7} style={{ height: paddingBottom, padding: 0, border: 0 }} />
@@ -1292,261 +1274,286 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
           </table>
         </div>
 
-        {/* Right: Inspector Panel */}
-        <aside className="w-[380px] shrink-0 border-l border-slate-200 bg-slate-50/60 flex flex-col min-h-0">
-          <div className="shrink-0 flex border-b border-slate-200 bg-white px-2 pt-2 gap-1">
-            <button
-              type="button"
-              onClick={() => setInspectorTab('details')}
-              className={`px-3 py-2 text-xs font-medium border-b-2 transition ${
-                inspectorTab === 'details'
-                  ? 'border-emerald-600 text-emerald-700'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              {t.inspectorTabDetails}
-            </button>
-            <button
-              type="button"
-              onClick={() => setInspectorTab('external')}
-              className={`px-3 py-2 text-xs font-medium border-b-2 transition inline-flex items-center gap-1.5 ${
-                inspectorTab === 'external'
-                  ? 'border-emerald-600 text-emerald-700'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <Link2 className="h-3.5 w-3.5" />
-              {fmt(t.inspectorTabExtLinks, { n: analysis.externalLinks.length })}
-            </button>
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            {inspectorTab === 'external' ? (
-              <div className="space-y-3">
-                <p className="text-[11px] text-slate-600 leading-relaxed bg-white border border-slate-200 rounded-lg p-3">
-                  {t.extLinkCleanupNote}
-                </p>
-                {analysis.externalLinks.length === 0 ? (
-                  <div className="text-center py-10 text-xs text-slate-400">
-                    {t.extLinksEmpty}
-                  </div>
-                ) : (
-                  analysis.externalLinks.map((link) => (
-                    <div
-                      key={link.rId}
-                      className="rounded-lg bg-white border border-slate-200 p-3 space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-semibold text-slate-800">
-                          [{link.index}] ({link.rId})
-                        </span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                            link.referenceCount === 0
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-orange-50 text-orange-700'
-                          }`}
-                        >
-                          {link.referenceCount === 0
-                            ? t.extLinkOrphan
-                            : fmt(t.extLinkActive, { n: link.referenceCount })}
-                        </span>
-                      </div>
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="text-[11px] text-slate-500 break-all font-mono select-text">
-                          {link.target}
-                        </div>
-                        <CopyButton
-                          text={link.target}
-                          title={t.copyText}
-                          onCopied={() => onToast(t.copiedToast, 'info')}
-                        />
-                      </div>
+        {/* Right: Collapsible & Draggable-Resizable Inspector Panel */}
+        <ResizableInspector
+          open={inspectorOpen}
+          onToggle={() => setInspectorOpen((v) => !v)}
+          collapseTitle={t.toggleInspectorHide}
+          expandTitle={t.toggleInspectorShow}
+          header={
+            <div className="flex items-center gap-1 -mb-px">
+              <button
+                type="button"
+                onClick={() => setInspectorTab('details')}
+                className={`px-2.5 py-2 text-xs font-medium border-b-2 transition cursor-pointer ${
+                  inspectorTab === 'details'
+                    ? 'border-accent text-accent-text'
+                    : 'border-transparent text-ink-muted hover:text-ink'
+                }`}
+              >
+                {t.inspectorTabDetails}
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab('external')}
+                className={`px-2.5 py-2 text-xs font-medium border-b-2 transition inline-flex items-center gap-1 cursor-pointer ${
+                  inspectorTab === 'external'
+                    ? 'border-accent text-accent-text'
+                    : 'border-transparent text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                {fmt(t.inspectorTabExtLinks, { n: analysis.externalLinks.length })}
+              </button>
+            </div>
+          }
+        >
+          {inspectorTab === 'external' ? (
+            <div className="space-y-3">
+              <p className="text-[11px] text-ink-secondary leading-relaxed bg-surface border border-hairline rounded-lg p-3">
+                {t.extLinkCleanupNote}
+              </p>
+              {analysis.externalLinks.length === 0 ? (
+                <div className="text-center py-10 text-xs text-ink-faint">
+                  {t.extLinksEmpty}
+                </div>
+              ) : (
+                analysis.externalLinks.map((link) => (
+                  <div
+                    key={link.rId}
+                    className="rounded-lg bg-surface border border-hairline p-3 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-ink">
+                        [{link.index}] ({link.rId})
+                      </span>
+                      <span
+                        className={
+                          link.referenceCount === 0
+                            ? 'aw-badge aw-badge-ok'
+                            : 'aw-badge aw-badge-orange'
+                        }
+                      >
+                        {link.referenceCount === 0
+                          ? t.extLinkOrphan
+                          : fmt(t.extLinkActive, { n: link.referenceCount })}
+                      </span>
                     </div>
-                  ))
-                )}
-              </div>
-            ) : !activeRow ? (
-              <div className="h-full flex items-center justify-center text-center text-xs text-slate-400 px-6">
-                {t.inspectorEmpty}
-              </div>
-            ) : (
-              <>
-                <div className="rounded-xl bg-white border border-slate-200 p-3.5 space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-mono text-sm font-semibold text-slate-900 break-all">
-                        {activeRow.draft.name}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-[11px] text-ink-muted break-all font-mono select-text">
+                        {link.target}
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">
-                        {t.colScope}: <strong className="text-slate-700">{activeRow.scopeName}</strong> ·{' '}
-                        {activeRow.draft.hidden ? t.hiddenLabel : t.visibleLabel}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setEditModal({ mode: 'edit', draft: activeRow.draft })}
-                      className="shrink-0 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                    >
-                      {t.editNameTitle}
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap gap-1">
-                    {activeRow.categories.map(renderCategoryBadge)}
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[11px] font-medium text-slate-500">{t.colRefersTo}</span>
                       <CopyButton
-                        text={`=${activeRow.draft.refersTo}`}
+                        text={link.target}
                         title={t.copyText}
                         onCopied={() => onToast(t.copiedToast, 'info')}
                       />
                     </div>
-                    <pre className="rounded-lg bg-slate-900 text-emerald-300 p-2.5 text-[11px] font-mono whitespace-pre-wrap break-all select-text">
-                      ={activeRow.draft.refersTo}
-                    </pre>
                   </div>
-
-                  {activeRow.draft.comment && (
-                    <div className="text-[11px] text-slate-600 bg-slate-50 rounded-md px-2.5 py-1.5 border border-slate-200/70">
-                      {activeRow.draft.comment}
+                ))
+              )}
+            </div>
+          ) : !activeRow ? (
+            <div className="h-full flex items-center justify-center text-center text-xs text-ink-faint px-6">
+              {t.inspectorEmpty}
+            </div>
+          ) : (
+            <>
+              <div className="rounded-lg bg-surface border border-hairline p-3 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-mono text-[13px] font-semibold text-ink break-all">
+                      {activeRow.draft.name}
                     </div>
-                  )}
+                    <div className="text-[11px] text-ink-muted mt-0.5">
+                      {t.colScope}:{' '}
+                      <strong className="text-ink-secondary">{activeRow.scopeName}</strong> ·{' '}
+                      {activeRow.draft.hidden ? t.hiddenLabel : t.visibleLabel}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditModal({ mode: 'edit', draft: activeRow.draft })}
+                    className="aw-btn h-6 px-2 text-[11px] shrink-0"
+                  >
+                    {t.editNameTitle}
+                  </button>
                 </div>
 
-                {/* Diagnostic Root-Cause Card */}
-                {(activeRow.errorTokens.length > 0 ||
-                  activeRow.externalTargets.length > 0 ||
-                  activeRow.conflictScopes.length > 0) && (
-                  <div className="rounded-xl bg-amber-50/70 border border-amber-200 p-3 space-y-1.5 text-[11px] text-amber-950">
-                    <div className="font-semibold text-amber-900">{t.diagRootCauseTitle}</div>
-                    {activeRow.errorTokens.length > 0 && (
-                      <div className="text-rose-800">
-                        {fmt(t.diagErrorDetail, { tokens: activeRow.errorTokens.join(', ') })}
-                      </div>
-                    )}
-                    {activeRow.externalTargets.length > 0 && (
-                      <div className="text-orange-900 break-all">
-                        {fmt(t.diagExternalDetail, {
-                          targets: activeRow.externalTargets.join(' ; '),
-                        })}
-                      </div>
-                    )}
-                    {activeRow.conflictScopes.length > 0 && (
-                      <div>
-                        {fmt(t.diagConflictDetail, {
-                          scopes: activeRow.conflictScopes.join(', '),
-                        })}
-                      </div>
-                    )}
+                {activeRow.categories.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {activeRow.categories.map(renderCategoryBadge)}
                   </div>
                 )}
 
-                {/* Upstream dependencies (what this name depends on) */}
-                {activeRow.original && activeRow.original.dependencies.length > 0 && (
-                  <div className="space-y-1.5">
-                    <h4 className="text-xs font-semibold text-slate-800">{t.upstreamDepsTitle}</h4>
-                    <div className="flex flex-wrap gap-1.5">
-                      {activeRow.original.dependencies.map((dep) => (
-                        <button
-                          key={dep.targetId}
-                          type="button"
-                          onClick={() => setActiveId(dep.targetId)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-mono font-medium text-emerald-800 hover:bg-emerald-50"
-                        >
-                          <span>{dep.targetName}</span>
-                          <ArrowUpRight className="h-3 w-3 text-emerald-500" />
-                        </button>
-                      ))}
-                    </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] font-medium text-ink-muted">{t.colRefersTo}</span>
+                    <CopyButton
+                      text={`=${activeRow.draft.refersTo}`}
+                      title={t.copyText}
+                      onCopied={() => onToast(t.copiedToast, 'info')}
+                    />
+                  </div>
+                  <pre className="rounded-md bg-code text-teal-300 p-2.5 text-[11px] font-mono whitespace-pre-wrap break-all select-text">
+                    ={activeRow.draft.refersTo}
+                  </pre>
+                </div>
+
+                {activeRow.draft.comment && (
+                  <div className="text-[11px] text-ink-secondary bg-subtle rounded-md px-2.5 py-1.5 border border-hairline">
+                    {activeRow.draft.comment}
                   </div>
                 )}
+              </div>
 
-                {/* References list */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-semibold text-slate-800">{t.referencesTitle}</h4>
-                    <span className="text-[11px] text-slate-500 tabular-nums">
-                      {activeRow.references.length}
-                    </span>
-                  </div>
-
-                  {activeRow.references.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-slate-200 bg-white p-4 text-center text-[11px] text-slate-400">
-                      {t.noReferences}
+              {/* Diagnostic Root-Cause Card */}
+              {(activeRow.errorTokens.length > 0 ||
+                activeRow.externalTargets.length > 0 ||
+                activeRow.conflictScopes.length > 0) && (
+                <div
+                  className="rounded-lg border p-3 space-y-1.5 text-[11px]"
+                  style={{
+                    backgroundColor: 'var(--status-warn-bg)',
+                    borderColor: 'var(--status-warn-border)',
+                    color: 'var(--status-warn-text)',
+                  }}
+                >
+                  <div className="font-semibold">{t.diagRootCauseTitle}</div>
+                  {activeRow.errorTokens.length > 0 && (
+                    <div style={{ color: 'var(--status-danger-text)' }}>
+                      {fmt(t.diagErrorDetail, { tokens: activeRow.errorTokens.join(', ') })}
                     </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {activeRow.references.map((ref, i) => {
-                        const before = ref.formula.slice(0, ref.matchStart);
-                        const hit = ref.formula.slice(ref.matchStart, ref.matchEnd);
-                        const after = ref.formula.slice(ref.matchEnd);
-                        return (
-                          <div
-                            key={`${ref.filePath}_${ref.location}_${i}`}
-                            onClick={() => {
-                              if (ref.sourceNameId) setActiveId(ref.sourceNameId);
-                            }}
-                            className={`rounded-lg bg-white border border-slate-200 p-2.5 space-y-1.5 ${
-                              ref.sourceNameId ? 'cursor-pointer hover:border-emerald-300' : ''
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2 text-[11px]">
-                              <span className="font-medium text-slate-800 truncate">
-                                {ref.sheetName ? `${ref.sheetName} · ` : ''}
-                                {ref.location}
-                              </span>
-                              <span
-                                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                                  ref.sourceType === 'pivotTable' || ref.sourceType === 'indirect'
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : ref.sourceType === 'chart'
-                                      ? 'bg-sky-100 text-sky-700'
-                                      : 'bg-slate-100 text-slate-600'
-                                }`}
-                              >
-                                {getSourceLabel(ref.sourceType)}
-                              </span>
-                            </div>
-                            {ref.sharedRange && (ref.affectedCellCount ?? 1) > 1 && (
-                              <div className="inline-flex items-center gap-1 rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 text-[10px] font-medium text-indigo-800">
-                                {fmt(t.sharedCellsBadge, {
-                                  n: (ref.affectedCellCount ?? 1).toLocaleString(),
-                                })}
-                              </div>
-                            )}
-                            <div className="font-mono text-[11px] text-slate-700 bg-slate-50 rounded px-2 py-1 break-all select-text">
-                              <span>{before}</span>
-                              <mark className="bg-amber-200 text-slate-950 rounded px-0.5 font-semibold">
-                                {hit}
-                              </mark>
-                              <span>{after}</span>
-                            </div>
-                            {!ref.rewritable && (
-                              <div className="flex items-start gap-1 text-[10px] text-amber-700">
-                                <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
-                                <span>
-                                  {ref.sourceType === 'pivotTable'
-                                    ? t.pivotReadonlyHint
-                                    : ref.sourceType === 'indirect'
-                                      ? t.indirectRefHint
-                                      : t.nonRewritableHint}
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        );
+                  )}
+                  {activeRow.externalTargets.length > 0 && (
+                    <div className="break-all" style={{ color: 'var(--status-orange-text)' }}>
+                      {fmt(t.diagExternalDetail, {
+                        targets: activeRow.externalTargets.join(' ; '),
+                      })}
+                    </div>
+                  )}
+                  {activeRow.conflictScopes.length > 0 && (
+                    <div>
+                      {fmt(t.diagConflictDetail, {
+                        scopes: activeRow.conflictScopes.join(', '),
                       })}
                     </div>
                   )}
                 </div>
-              </>
-            )}
-          </div>
-        </aside>
+              )}
+
+              {/* Upstream dependencies */}
+              {activeRow.original && activeRow.original.dependencies.length > 0 && (
+                <div className="space-y-1.5">
+                  <h4 className="text-xs font-semibold text-ink">{t.upstreamDepsTitle}</h4>
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeRow.original.dependencies.map((dep) => (
+                      <button
+                        key={dep.targetId}
+                        type="button"
+                        onClick={() => setActiveId(dep.targetId)}
+                        className="inline-flex items-center gap-1 rounded-md border border-accent-border bg-surface px-2 py-1 text-[11px] font-mono font-medium text-accent-text hover:bg-accent-soft cursor-pointer transition-colors"
+                      >
+                        <span>{dep.targetName}</span>
+                        <ArrowUpRight className="h-3 w-3" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* References list */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-semibold text-ink">{t.referencesTitle}</h4>
+                  <span className="text-[11px] text-ink-muted tabular-nums">
+                    {activeRow.references.length}
+                  </span>
+                </div>
+
+                {activeRow.references.length === 0 ? (
+                  <div className="rounded-lg border border-hairline bg-surface p-3.5 text-center text-[11px] text-ink-faint">
+                    {t.noReferences}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {activeRow.references.map((ref, i) => {
+                      const before = ref.formula.slice(0, ref.matchStart);
+                      const hit = ref.formula.slice(ref.matchStart, ref.matchEnd);
+                      const after = ref.formula.slice(ref.matchEnd);
+                      return (
+                        <div
+                          key={`${ref.filePath}_${ref.location}_${i}`}
+                          onClick={() => {
+                            if (ref.sourceNameId) setActiveId(ref.sourceNameId);
+                          }}
+                          className={`rounded-lg bg-surface border border-hairline p-2.5 space-y-1.5 ${
+                            ref.sourceNameId
+                              ? 'cursor-pointer hover:border-accent-border transition-colors'
+                              : ''
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-medium text-ink truncate">
+                              {ref.sheetName ? `${ref.sheetName} · ` : ''}
+                              {ref.location}
+                            </span>
+                            <span
+                              className={
+                                ref.sourceType === 'pivotTable' || ref.sourceType === 'indirect'
+                                  ? 'aw-badge aw-badge-warn shrink-0'
+                                  : ref.sourceType === 'chart'
+                                    ? 'aw-badge aw-badge-info shrink-0'
+                                    : 'aw-badge aw-badge-neutral shrink-0'
+                              }
+                            >
+                              {getSourceLabel(ref.sourceType)}
+                            </span>
+                          </div>
+                          {ref.sharedRange && (ref.affectedCellCount ?? 1) > 1 && (
+                            <div className="aw-badge aw-badge-info">
+                              {fmt(t.sharedCellsBadge, {
+                                n: (ref.affectedCellCount ?? 1).toLocaleString(),
+                              })}
+                            </div>
+                          )}
+                          <div className="font-mono text-[11px] text-ink-secondary bg-subtle rounded px-2 py-1 break-all select-text">
+                            <span>{before}</span>
+                            <mark
+                              className="rounded px-0.5 font-semibold"
+                              style={{
+                                backgroundColor: 'var(--status-warn-border)',
+                                color: '#101828',
+                              }}
+                            >
+                              {hit}
+                            </mark>
+                            <span>{after}</span>
+                          </div>
+                          {!ref.rewritable && (
+                            <div
+                              className="flex items-start gap-1 text-[10px]"
+                              style={{ color: 'var(--status-warn-text)' }}
+                            >
+                              <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
+                              <span>
+                                {ref.sourceType === 'pivotTable'
+                                  ? t.pivotReadonlyHint
+                                  : ref.sourceType === 'indirect'
+                                    ? t.indirectRefHint
+                                    : t.nonRewritableHint}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </ResizableInspector>
       </div>
 
       {/* Modals */}
@@ -1613,27 +1620,55 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
           onConfirm={() => executeDelete(pendingDeleteIds, false)}
         >
           {pendingDeleteStats.builtInCount > 0 && (
-            <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-rose-800">
+            <div
+              className="rounded-lg border p-3"
+              style={{
+                backgroundColor: 'var(--status-danger-bg)',
+                borderColor: 'var(--status-danger-border)',
+                color: 'var(--status-danger-text)',
+              }}
+            >
               {fmt(t.dangerDeleteBuiltIn, { n: pendingDeleteStats.builtInCount })}
             </div>
           )}
           {pendingDeleteStats.dynamicRefCount > 0 && (
-            <div className="rounded-lg bg-amber-50 border border-amber-300 p-3 text-amber-950">
+            <div
+              className="rounded-lg border p-3"
+              style={{
+                backgroundColor: 'var(--status-warn-bg)',
+                borderColor: 'var(--status-warn-border)',
+                color: 'var(--status-warn-text)',
+              }}
+            >
               {fmt(t.dangerDeleteDynamicRef, { n: pendingDeleteStats.dynamicRefCount })}
             </div>
           )}
           {pendingDeleteStats.referencedCount > 0 && (
-            <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-amber-900 space-y-1.5">
+            <div
+              className="rounded-lg border p-3 space-y-1.5"
+              style={{
+                backgroundColor: 'var(--status-warn-bg)',
+                borderColor: 'var(--status-warn-border)',
+                color: 'var(--status-warn-text)',
+              }}
+            >
               <div>{fmt(t.dangerDeleteReferenced, { n: pendingDeleteStats.referencedCount })}</div>
               {pendingDeleteStats.affectedCells > 0 && (
-                <div className="text-[11px] font-medium text-indigo-900 bg-indigo-50 border border-indigo-200 rounded p-2">
+                <div
+                  className="text-[11px] font-medium border rounded p-2"
+                  style={{
+                    backgroundColor: 'var(--status-info-bg)',
+                    borderColor: 'var(--status-info-border)',
+                    color: 'var(--status-info-text)',
+                  }}
+                >
                   {fmt(t.dangerDeleteSharedCells, {
                     cells: pendingDeleteStats.affectedCells.toLocaleString(),
                   })}
                 </div>
               )}
               {pendingDeleteStats.builtInCount === 0 && (
-                <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded p-2">
+                <div className="text-[11px] text-accent-text bg-accent-soft border border-accent-border rounded p-2">
                   {t.inlineDeleteHint}
                 </div>
               )}
@@ -1671,34 +1706,34 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
           onCancel={() => setShowSaveModal(false)}
           onConfirm={handleSaveExport}
         >
-          <p className="text-slate-500">{t.saveSummarySubtitle}</p>
+          <p className="text-ink-muted">{t.saveSummarySubtitle}</p>
           {diffStats.hasChanges ? (
-            <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 flex justify-between">
+            <div className="grid grid-cols-2 gap-2 tabular-nums">
+              <div className="rounded-lg bg-subtle border border-hairline px-3 py-2 flex justify-between">
                 <span>{t.saveSummaryAdded}</span>
-                <strong className="text-emerald-700">+{diffStats.added}</strong>
+                <strong style={{ color: 'var(--status-ok-text)' }}>+{diffStats.added}</strong>
               </div>
-              <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 flex justify-between">
+              <div className="rounded-lg bg-subtle border border-hairline px-3 py-2 flex justify-between">
                 <span>{t.saveSummaryRemoved}</span>
-                <strong className="text-rose-700">-{diffStats.removed}</strong>
+                <strong style={{ color: 'var(--status-danger-text)' }}>-{diffStats.removed}</strong>
               </div>
-              <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 flex justify-between">
+              <div className="rounded-lg bg-subtle border border-hairline px-3 py-2 flex justify-between">
                 <span>{t.saveSummaryModified}</span>
-                <strong className="text-amber-700">{diffStats.modified}</strong>
+                <strong style={{ color: 'var(--status-warn-text)' }}>{diffStats.modified}</strong>
               </div>
-              <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 flex justify-between">
+              <div className="rounded-lg bg-subtle border border-hairline px-3 py-2 flex justify-between">
                 <span>{t.saveSummaryRenamed}</span>
-                <strong className="text-indigo-700">{diffStats.renamed}</strong>
+                <strong style={{ color: 'var(--status-info-text)' }}>{diffStats.renamed}</strong>
               </div>
               {inlineDeletedIds.size > 0 && (
-                <div className="col-span-2 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 flex justify-between text-emerald-900">
+                <div className="col-span-2 rounded-lg bg-accent-soft border border-accent-border px-3 py-2 flex justify-between text-accent-text">
                   <span>{t.saveSummaryInlined}</span>
                   <strong>{inlineDeletedIds.size}</strong>
                 </div>
               )}
             </div>
           ) : (
-            <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-slate-600">
+            <div className="rounded-lg bg-subtle border border-hairline p-3 text-ink-secondary">
               {t.saveSummaryNoChanges}
             </div>
           )}
@@ -1708,9 +1743,9 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
               type="checkbox"
               checked={removeOrphanExtOnSave}
               onChange={(e) => setRemoveOrphanExtOnSave(e.target.checked)}
-              className="h-4 w-4 mt-0.5 rounded border-slate-300 text-emerald-600"
+              className="h-4 w-4 mt-0.5 rounded"
             />
-            <span className="text-slate-700">{t.saveSummaryOrphanExt}</span>
+            <span className="text-ink-secondary">{t.saveSummaryOrphanExt}</span>
           </label>
 
           {isTauriRuntime() && analysis.filePath && (
@@ -1723,14 +1758,14 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                   setCreateBackupOnOverwrite(checked);
                   savePreferences({ createBackupOnOverwrite: checked });
                 }}
-                className="h-4 w-4 mt-0.5 rounded border-slate-300 text-emerald-600"
+                className="h-4 w-4 mt-0.5 rounded"
               />
-              <span className="text-slate-700">{t.saveCreateBackupLabel}</span>
+              <span className="text-ink-secondary">{t.saveCreateBackupLabel}</span>
             </label>
           )}
 
           {diffStats.hasChanges && (
-            <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+            <div className="text-[11px] text-accent-text bg-accent-soft border border-accent-border rounded-lg px-3 py-2">
               {t.saveSummaryFullCalc}
             </div>
           )}

@@ -74,114 +74,123 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
   return (
     <ModalShell onClose={onClose} ariaLabel={t.importTitle} maxWidthClass="max-w-2xl">
-      <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
-          <h3 className="text-sm font-semibold text-slate-900">{t.importTitle}</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+      <div className="flex items-center justify-between px-4 py-3 border-b border-hairline bg-subtle/60">
+        <h3 className="text-[13px] font-semibold text-ink">{t.importTitle}</h3>
+        <button type="button" onClick={onClose} className="aw-icon-btn" aria-label={t.close}>
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
-        <div className="p-5 space-y-4 overflow-y-auto">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <label className="inline-flex items-center gap-2 rounded-lg border border-dashed border-emerald-400 bg-emerald-50/60 px-4 py-2 text-xs font-medium text-emerald-800 cursor-pointer hover:bg-emerald-50">
-              <Upload className="h-4 w-4" />
-              <span>{fileName || t.importPickFile}</span>
-              <input
-                type="file"
-                accept=".csv,.json"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-            </label>
+      <div className="p-4 space-y-4 overflow-y-auto">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label className="aw-btn aw-btn-soft h-8 px-3.5 cursor-pointer">
+            <Upload className="h-3.5 w-3.5" />
+            <span>{fileName || t.importPickFile}</span>
+            <input
+              type="file"
+              accept=".csv,.json"
+              onChange={handleFileChange}
+              className="hidden"
+            />
+          </label>
 
-            <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-100/70">
-              <button
-                type="button"
-                onClick={() => setStrategy('skip')}
-                className={`px-3 py-1 text-xs font-medium rounded-md ${
-                  strategy === 'skip' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-                }`}
-              >
-                {t.importStrategySkip}
-              </button>
-              <button
-                type="button"
-                onClick={() => setStrategy('overwrite')}
-                className={`px-3 py-1 text-xs font-medium rounded-md ${
-                  strategy === 'overwrite' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-                }`}
-              >
-                {t.importStrategyOverwrite}
-              </button>
-            </div>
+          <div className="inline-flex rounded-lg border border-hairline p-0.5 bg-subtle">
+            <button
+              type="button"
+              onClick={() => setStrategy('skip')}
+              className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer transition ${
+                strategy === 'skip'
+                  ? 'bg-surface text-ink shadow-2xs border border-hairline'
+                  : 'text-ink-muted hover:text-ink border border-transparent'
+              }`}
+            >
+              {t.importStrategySkip}
+            </button>
+            <button
+              type="button"
+              onClick={() => setStrategy('overwrite')}
+              className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer transition ${
+                strategy === 'overwrite'
+                  ? 'bg-surface text-ink shadow-2xs border border-hairline'
+                  : 'text-ink-muted hover:text-ink border border-transparent'
+              }`}
+            >
+              {t.importStrategyOverwrite}
+            </button>
           </div>
+        </div>
 
-          {parseError && (
-            <div className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
-              {parseError}
+        {parseError && (
+          <div
+            className="rounded-lg border px-3 py-2 text-xs"
+            style={{
+              backgroundColor: 'var(--status-danger-bg)',
+              borderColor: 'var(--status-danger-border)',
+              color: 'var(--status-danger-text)',
+            }}
+          >
+            {parseError}
+          </div>
+        )}
+
+        {rows.length > 0 && (
+          <div>
+            <div className="text-xs font-medium text-ink-secondary mb-2">
+              {fmt(t.importPreviewCount, { n: rows.length, valid: validCount })}
             </div>
-          )}
-
-          {rows.length > 0 && (
-            <div>
-              <div className="text-xs font-medium text-slate-700 mb-2">
-                {fmt(t.importPreviewCount, { n: rows.length, valid: validCount })}
-              </div>
-              <VirtualPreviewList
-                items={validated}
-                estimateSize={48}
-                maxHeightClass="max-h-64"
-                className="border border-slate-200 rounded-lg"
-                getKey={(item, idx) => `${item.row.name}_${idx}`}
-                renderItem={(item) => (
-                  <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs border-b border-slate-100">
-                    <div className="min-w-0 flex-1">
-                      <div className="font-mono font-medium text-slate-900 truncate">
-                        {item.row.name}
-                      </div>
-                      <div className="font-mono text-[11px] text-slate-500 truncate">
-                        ={item.row.refersTo}
-                      </div>
+            <VirtualPreviewList
+              items={validated}
+              estimateSize={48}
+              maxHeightClass="max-h-64"
+              className="border border-hairline rounded-lg bg-surface"
+              getKey={(item, idx) => `${item.row.name}_${idx}`}
+              renderItem={(item) => (
+                <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs border-b border-border-subtle">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-mono font-medium text-ink truncate">
+                      {item.row.name}
                     </div>
-                    <span className="text-[11px] text-slate-500 shrink-0">{item.row.scope}</span>
-                    {item.valid ? (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                    ) : (
-                      <AlertCircle className="h-4 w-4 text-rose-500 shrink-0" />
-                    )}
+                    <div className="font-mono text-[11px] text-ink-muted truncate">
+                      ={item.row.refersTo}
+                    </div>
                   </div>
-                )}
-              />
-            </div>
-          )}
-        </div>
+                  <span className="text-[11px] text-ink-muted shrink-0">{item.row.scope}</span>
+                  {item.valid ? (
+                    <CheckCircle2
+                      className="h-4 w-4 shrink-0"
+                      style={{ color: 'var(--status-ok-dot)' }}
+                    />
+                  ) : (
+                    <AlertCircle
+                      className="h-4 w-4 shrink-0"
+                      style={{ color: 'var(--status-danger-dot)' }}
+                    />
+                  )}
+                </div>
+              )}
+            />
+          </div>
+        )}
+      </div>
 
-        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 bg-slate-50/70">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-slate-200 bg-white px-4 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            {t.cancel}
-          </button>
-          <button
-            type="button"
-            disabled={validCount === 0}
-            onClick={() =>
-              onImport(
-                validated.filter((v) => v.valid).map((v) => v.row),
-                strategy,
-              )
-            }
-            className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            {t.importApply} ({validCount})
-          </button>
-        </div>
+      <div className="flex items-center justify-end gap-2 px-4 py-2.5 border-t border-hairline bg-subtle/60">
+        <button type="button" onClick={onClose} className="aw-btn">
+          {t.cancel}
+        </button>
+        <button
+          type="button"
+          disabled={validCount === 0}
+          onClick={() =>
+            onImport(
+              validated.filter((v) => v.valid).map((v) => v.row),
+              strategy,
+            )
+          }
+          className="aw-btn aw-btn-primary"
+        >
+          {t.importApply} ({validCount})
+        </button>
+      </div>
       </ModalShell>
   );
 };

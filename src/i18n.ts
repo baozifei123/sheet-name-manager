@@ -359,6 +359,16 @@ export interface Translations {
   crossFillFilterReady: string;
   crossFillFilterBlocked: string;
   crossFillFilterUnmatched: string;
+  // UI shell refinements
+  exportMenuBtn: string;
+  toggleInspectorShow: string;
+  toggleInspectorHide: string;
+  themeLight: string;
+  themeDark: string;
+  unsavedCloseTitle: string;
+  unsavedCloseDiscardBtn: string;
+  liveHostShortSheets: string;
+  liveHostShortDocs: string;
 }
 
 const zh: Translations = {
@@ -716,6 +726,15 @@ const zh: Translations = {
   crossFillFilterReady: '待写入',
   crossFillFilterBlocked: '已拦截',
   crossFillFilterUnmatched: '未匹配',
+  exportMenuBtn: '导出',
+  toggleInspectorShow: '展开详情',
+  toggleInspectorHide: '收起详情',
+  themeLight: '切换到浅色模式',
+  themeDark: '切换到深色模式',
+  unsavedCloseTitle: '存在未保存修改',
+  unsavedCloseDiscardBtn: '放弃修改并关闭',
+  liveHostShortSheets: '表格',
+  liveHostShortDocs: '文档',
 };
 
 const en: Translations = {
@@ -1073,6 +1092,15 @@ const en: Translations = {
   crossFillFilterReady: 'Ready',
   crossFillFilterBlocked: 'Blocked',
   crossFillFilterUnmatched: 'Unmatched',
+  exportMenuBtn: 'Export',
+  toggleInspectorShow: 'Show Inspector',
+  toggleInspectorHide: 'Hide Inspector',
+  themeLight: 'Switch to Light Mode',
+  themeDark: 'Switch to Dark Mode',
+  unsavedCloseTitle: 'Unsaved Changes',
+  unsavedCloseDiscardBtn: 'Discard & Close',
+  liveHostShortSheets: 'Sheets',
+  liveHostShortDocs: 'Docs',
 };
 
 export const dictionaries: Record<Locale, Translations> = { zh, en };

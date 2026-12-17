@@ -43,6 +43,8 @@ import { BookmarkEditModal } from './BookmarkEditModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DocSmartCleanModal } from './DocSmartCleanModal';
 import { CopyButton } from './shared/CopyButton';
+import { ExportMenu } from './shared/ExportMenu';
+import { ResizableInspector } from './shared/ResizableInspector';
 import {
   SortableTh,
   nextSortState,
@@ -76,6 +78,7 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
   const [selectedNames, setSelectedNames] = useState<Set<string>>(new Set());
   const [activeName, setActiveName] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<'details' | 'dangling'>('details');
+  const [inspectorOpen, setInspectorOpen] = useState(true);
 
   const [modalState, setModalState] = useState<{
     mode: 'add' | 'edit';
@@ -393,32 +396,32 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
     switch (cat) {
       case 'junk':
         return (
-          <span key={cat} className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-rose-100 text-rose-700">
+          <span key={cat} className="aw-badge aw-badge-danger">
             {t.docxFilterJunk}
           </span>
         );
       case 'protected':
         return (
-          <span key={cat} className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium bg-sky-100 text-sky-700">
+          <span key={cat} className="aw-badge aw-badge-info">
             <Shield className="h-2.5 w-2.5" />
             {t.docxFilterProtected}
           </span>
         );
       case 'hidden':
         return (
-          <span key={cat} className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-purple-100 text-purple-700">
+          <span key={cat} className="aw-badge aw-badge-purple">
             {t.filterHidden}
           </span>
         );
       case 'empty':
         return (
-          <span key={cat} className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-100 text-amber-800">
+          <span key={cat} className="aw-badge aw-badge-warn">
             {t.docxFilterEmpty}
           </span>
         );
       case 'unused':
         return (
-          <span key={cat} className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-600">
+          <span key={cat} className="aw-badge aw-badge-neutral">
             {t.filterUnused}
           </span>
         );
@@ -444,11 +447,13 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
 
   if (!isTauriRuntime()) {
     return (
-      <div className="h-full flex items-center justify-center p-8">
-        <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">
-          <Radio className="h-10 w-10 text-blue-600 mx-auto mb-3" />
-          <h3 className="text-sm font-semibold text-slate-900">{t.liveDesktopOnlyTitle}</h3>
-          <p className="text-xs text-slate-500 mt-2 leading-relaxed">{t.liveDesktopOnlyDesc}</p>
+      <div className="h-full flex items-center justify-center p-6 bg-canvas">
+        <div className="max-w-md rounded-lg border border-hairline bg-surface p-6 text-center shadow-xs">
+          <div className="mx-auto h-10 w-10 rounded-lg bg-accent-soft border border-accent-border flex items-center justify-center mb-3">
+            <Radio className="h-5 w-5 text-accent-text" />
+          </div>
+          <h3 className="text-sm font-semibold text-ink">{t.liveDesktopOnlyTitle}</h3>
+          <p className="text-xs text-ink-muted mt-1.5 leading-relaxed">{t.liveDesktopOnlyDesc}</p>
         </div>
       </div>
     );
@@ -456,22 +461,28 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
 
   if (!snapshot) {
     return (
-      <div className="h-full flex items-center justify-center p-8">
-        <div className="max-w-lg rounded-2xl border-2 border-dashed border-slate-300 bg-white p-10 text-center shadow-xs">
-          <div className="mx-auto h-14 w-14 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-center mb-4">
-            <Bookmark className="h-7 w-7 text-blue-600" />
+      <div className="h-full flex items-center justify-center p-6 bg-canvas">
+        <div className="max-w-md w-full rounded-lg border border-hairline bg-surface p-6 text-center shadow-xs">
+          <div className="mx-auto h-10 w-10 rounded-lg bg-subtle border border-hairline flex items-center justify-center mb-3">
+            <Bookmark className="h-5 w-5" style={{ color: 'var(--doc-icon)' }} />
           </div>
-          <h3 className="text-base font-semibold text-slate-900">{t.liveWordEmptyTitle}</h3>
-          <p className="text-xs text-slate-500 mt-2 leading-relaxed">{t.liveWordEmptyDesc}</p>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => void refreshAll()}
-            className="mt-6 inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            {t.liveRefresh}
-          </button>
+          <h3 className="text-sm font-semibold text-ink">{t.liveWordEmptyTitle}</h3>
+          <p className="text-xs text-ink-muted mt-1.5 leading-relaxed">{t.liveWordEmptyDesc}</p>
+          <div className="mt-5 flex items-center justify-center gap-2">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void refreshAll()}
+              className="aw-btn aw-btn-primary h-8 px-4"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              {t.liveRefresh}
+            </button>
+          </div>
+          <div className="mt-4 pt-3 border-t border-hairline flex items-center justify-center gap-2 text-[11px] text-ink-muted">
+            <kbd className="aw-kbd">F5</kbd>
+            <span>{t.liveRefresh}</span>
+          </div>
         </div>
       </div>
     );
@@ -486,22 +497,22 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
       : 0,
   };
 
-  const filterTabs: Array<{ key: LiveWordFilterKey; label: string; dotColor?: string }> = [
+  const filterTabs: Array<{ key: LiveWordFilterKey; label: string; dotVar?: string }> = [
     { key: 'all', label: t.filterAll },
-    { key: 'junk', label: t.docxFilterJunk, dotColor: 'bg-rose-500' },
-    { key: 'protected', label: t.docxFilterProtected, dotColor: 'bg-sky-500' },
-    { key: 'hidden', label: t.filterHidden, dotColor: 'bg-purple-500' },
-    { key: 'empty', label: t.docxFilterEmpty, dotColor: 'bg-amber-500' },
-    { key: 'unused', label: t.filterUnused, dotColor: 'bg-slate-400' },
+    { key: 'junk', label: t.docxFilterJunk, dotVar: 'var(--status-danger-dot)' },
+    { key: 'protected', label: t.docxFilterProtected, dotVar: 'var(--status-info-dot)' },
+    { key: 'hidden', label: t.filterHidden, dotVar: 'var(--status-purple-dot)' },
+    { key: 'empty', label: t.docxFilterEmpty, dotVar: 'var(--status-warn-dot)' },
+    { key: 'unused', label: t.filterUnused, dotVar: 'var(--text-faint)' },
   ];
 
   return (
-    <div className="flex flex-col h-full min-h-0">
-      {/* Top Connected Doc Bar */}
-      <div className="shrink-0 bg-white border-b border-slate-200 px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 flex-wrap min-w-0">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 border border-blue-200 px-2.5 py-1 text-[11px] font-semibold text-blue-700 shrink-0">
-            <span className="h-2 w-2 rounded-full bg-blue-500 animate-pulse" />
+    <div className="flex flex-col h-full min-h-0 bg-canvas">
+      {/* Compact Connected Doc Bar */}
+      <div className="shrink-0 bg-surface border-b border-hairline px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 flex-wrap min-w-0">
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-accent-soft border border-accent-border px-2 py-0.5 text-[11px] font-semibold text-accent-text shrink-0">
+            <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
             {snapshot.document.hostLabel}
           </span>
 
@@ -514,7 +525,7 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
               if (target) void loadSnapshotFor(target);
             }}
             aria-label={t.liveWordDocSelect}
-            className="max-w-sm rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
+            className="aw-select h-[28px] max-w-sm px-2.5 font-medium"
           >
             {docs.map((d) => (
               <option key={makeKey(d)} value={makeKey(d)}>
@@ -524,45 +535,35 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
           </select>
 
           {!snapshot.document.saved && (
-            <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[11px] font-medium">
-              {t.liveUnsavedBadge}
-            </span>
+            <span className="aw-badge aw-badge-warn">{t.liveUnsavedBadge}</span>
           )}
 
           <button
             type="button"
             disabled={loading}
             onClick={() => void refreshAll(selectedKey)}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="aw-btn"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 text-ink-muted ${loading ? 'animate-spin' : ''}`} />
             {t.liveRefresh}
           </button>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => setShowSmartClean(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button type="button" onClick={() => setShowSmartClean(true)} className="aw-btn">
+            <Sparkles className="h-3.5 w-3.5 text-accent-text" />
             {t.smartClean}
           </button>
 
-          <button
-            type="button"
-            onClick={handleDeepOffline}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <FileSearch className="h-3.5 w-3.5" />
+          <button type="button" onClick={handleDeepOffline} className="aw-btn">
+            <FileSearch className="h-3.5 w-3.5 text-ink-muted" />
             {t.liveOpenOfflineAudit}
           </button>
 
           <button
             type="button"
             onClick={() => void handleSave()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-blue-700"
+            className="aw-btn aw-btn-primary"
           >
             <Save className="h-3.5 w-3.5" />
             {t.liveWordSaveInApp}
@@ -570,15 +571,9 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* Safety Banner */}
-      <div className="shrink-0 bg-blue-50/70 border-b border-blue-200/70 px-5 py-1.5 flex items-center gap-2 text-[11px] text-blue-900">
-        <Info className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-        <span>{t.liveWordSafetyHint}</span>
-      </div>
-
-      {/* Filters & Search */}
-      <div className="shrink-0 bg-slate-50/80 border-b border-slate-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-1.5 flex-wrap">
+      {/* Compact Filters & Search Strip */}
+      <div className="shrink-0 bg-subtle/70 border-b border-hairline px-4 py-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1 flex-wrap">
           {filterTabs.map((tab) => {
             const active = filter === tab.key;
             return (
@@ -586,15 +581,20 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
                 key={tab.key}
                 type="button"
                 onClick={() => setFilter(tab.key)}
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition border ${
+                className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-medium transition border cursor-pointer ${
                   active
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                    ? 'bg-accent-soft text-accent-text border-accent-border'
+                    : 'bg-surface text-ink-secondary border-hairline hover:border-strong hover:text-ink'
                 }`}
               >
-                {tab.dotColor && <span className={`h-1.5 w-1.5 rounded-full ${tab.dotColor}`} />}
+                {tab.dotVar && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: tab.dotVar }}
+                  />
+                )}
                 <span>{tab.label}</span>
-                <span className={`text-[11px] tabular-nums ${active ? 'text-slate-300' : 'text-slate-400'}`}>
+                <span className="text-[11px] tabular-nums text-ink-muted">
                   {filterCounts[tab.key]}
                 </span>
               </button>
@@ -602,9 +602,9 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
           })}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <div className="relative">
-            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Search className="h-3.5 w-3.5 text-ink-faint absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               ref={searchInputRef}
               type="text"
@@ -612,20 +612,18 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.docxSearchPlaceholder}
               title={regexInvalid ? t.invalidRegexHint : undefined}
-              className={`w-52 rounded-lg border bg-white pl-8 pr-12 py-1.5 text-xs focus:outline-none focus:ring-2 ${
-                regexInvalid
-                  ? 'border-rose-400 text-rose-700 focus:border-rose-500 focus:ring-rose-500/20'
-                  : 'border-slate-200 focus:border-blue-500 focus:ring-blue-500/20'
+              className={`aw-input h-[28px] w-52 pl-8 pr-11 ${
+                regexInvalid ? 'aw-input-danger' : ''
               }`}
             />
             <button
               type="button"
               onClick={() => setRegexMode((v) => !v)}
               title="Regex"
-              className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-[10px] font-mono font-semibold border ${
+              className={`absolute right-1 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-[10px] font-mono font-semibold border cursor-pointer transition ${
                 regexMode
-                  ? 'bg-blue-600 text-white border-blue-600'
-                  : 'bg-slate-100 text-slate-500 border-slate-200'
+                  ? 'bg-accent text-accent-fg border-accent'
+                  : 'bg-subtle text-ink-muted border-hairline hover:text-ink'
               }`}
             >
               .*
@@ -635,88 +633,88 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => void handleOpenAddAtSelection()}
-            className="inline-flex items-center gap-1 rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-800 hover:bg-blue-100"
+            className="aw-btn"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-3.5 w-3.5 text-accent-text" />
             {t.liveWordNewFromSelection}
           </button>
 
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                const csv = exportBookmarksToCsv(
-                  enriched.map((r) => ({
-                    name: r.bm.name,
-                    partLabel: r.bm.pageNumber ? `P.${r.bm.pageNumber}` : '-',
-                    text: r.bm.fullText,
-                    isTextEditable: true,
-                    isHidden: r.bm.isHidden,
-                    isProtected: r.bm.isProtected,
-                    referenceCount: r.refs.length,
-                    categories: r.categories,
-                  })),
-                );
-                const saved = await saveTextFile(
-                  csv,
-                  `${snapshot.document.name.replace(/\.[^.]+$/, '')}_live_bookmarks.csv`,
-                  'CSV',
-                  'csv',
-                );
-                if (saved) onToast(fmt(t.exportSavedToast, { file: saved }), 'success');
-              } catch (err) {
-                onToast(err instanceof Error ? err.message : String(err), 'error');
-              }
-            }}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            {t.exportCsv}
-          </button>
-
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                const json = exportBookmarksToJson(
-                  snapshot.document.name,
-                  enriched.map((r) => ({
-                    name: r.bm.name,
-                    partLabel: r.bm.pageNumber ? `P.${r.bm.pageNumber}` : '-',
-                    text: r.bm.fullText,
-                    isTextEditable: true,
-                    isHidden: r.bm.isHidden,
-                    isProtected: r.bm.isProtected,
-                    referenceCount: r.refs.length,
-                    categories: r.categories,
-                  })),
-                );
-                const saved = await saveTextFile(
-                  json,
-                  `${snapshot.document.name.replace(/\.[^.]+$/, '')}_live_bookmarks.json`,
-                  'JSON',
-                  'json',
-                );
-                if (saved) onToast(fmt(t.exportSavedToast, { file: saved }), 'success');
-              } catch (err) {
-                onToast(err instanceof Error ? err.message : String(err), 'error');
-              }
-            }}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            {t.exportJson}
-          </button>
+          <ExportMenu
+            label={t.exportMenuBtn}
+            items={[
+              {
+                label: t.exportCsv,
+                onClick: async () => {
+                  try {
+                    const csv = exportBookmarksToCsv(
+                      enriched.map((r) => ({
+                        name: r.bm.name,
+                        partLabel: r.bm.pageNumber ? `P.${r.bm.pageNumber}` : '-',
+                        text: r.bm.fullText,
+                        isTextEditable: true,
+                        isHidden: r.bm.isHidden,
+                        isProtected: r.bm.isProtected,
+                        referenceCount: r.refs.length,
+                        categories: r.categories,
+                      })),
+                    );
+                    const saved = await saveTextFile(
+                      csv,
+                      `${snapshot.document.name.replace(/\.[^.]+$/, '')}_live_bookmarks.csv`,
+                      'CSV',
+                      'csv',
+                    );
+                    if (saved) onToast(fmt(t.exportSavedToast, { file: saved }), 'success');
+                  } catch (err) {
+                    onToast(err instanceof Error ? err.message : String(err), 'error');
+                  }
+                },
+              },
+              {
+                label: t.exportJson,
+                onClick: async () => {
+                  try {
+                    const json = exportBookmarksToJson(
+                      snapshot.document.name,
+                      enriched.map((r) => ({
+                        name: r.bm.name,
+                        partLabel: r.bm.pageNumber ? `P.${r.bm.pageNumber}` : '-',
+                        text: r.bm.fullText,
+                        isTextEditable: true,
+                        isHidden: r.bm.isHidden,
+                        isProtected: r.bm.isProtected,
+                        referenceCount: r.refs.length,
+                        categories: r.categories,
+                      })),
+                    );
+                    const saved = await saveTextFile(
+                      json,
+                      `${snapshot.document.name.replace(/\.[^.]+$/, '')}_live_bookmarks.json`,
+                      'JSON',
+                      'json',
+                    );
+                    if (saved) onToast(fmt(t.exportSavedToast, { file: saved }), 'success');
+                  } catch (err) {
+                    onToast(err instanceof Error ? err.message : String(err), 'error');
+                  }
+                },
+              },
+            ]}
+          />
         </div>
       </div>
 
       {/* Bulk Bar */}
       {selectedNames.size > 0 && (
-        <div className="shrink-0 bg-blue-950 text-white px-5 py-2 flex items-center justify-between gap-3 text-xs">
-          <span className="font-medium">{fmt(t.selectedCount, { n: selectedNames.size })}</span>
-          <div className="flex items-center gap-2">
+        <div className="shrink-0 bg-accent-soft border-b border-accent-border text-ink px-4 py-1.5 flex items-center justify-between gap-3 text-xs">
+          <span className="font-semibold text-accent-text tabular-nums">
+            {fmt(t.selectedCount, { n: selectedNames.size })}
+          </span>
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => requestDelete(Array.from(selectedNames))}
-              className="inline-flex items-center gap-1 rounded-md bg-rose-600 hover:bg-rose-500 px-2.5 py-1 font-medium"
+              className="aw-btn aw-btn-danger h-7"
             >
               <Trash2 className="h-3.5 w-3.5" />
               {t.batchDelete}
@@ -724,7 +722,7 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => setSelectedNames(new Set())}
-              className="text-blue-200 hover:text-white px-2 py-1"
+              className="aw-btn aw-btn-ghost h-7"
             >
               {t.clearSelection}
             </button>
@@ -734,11 +732,11 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
 
       {/* Split Pane */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        <div ref={tableScrollRef} className="flex-1 min-w-0 overflow-auto bg-white">
+        <div ref={tableScrollRef} className="flex-1 min-w-0 overflow-auto bg-surface">
           <table className="w-full text-left border-collapse">
-            <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
+            <thead className="sticky top-0 z-10 bg-subtle border-b border-hairline text-[11px] font-semibold text-ink-muted uppercase tracking-wider">
               <tr>
-                <th className="w-9 px-3 py-2.5">
+                <th className="w-9 px-3 py-2">
                   <input
                     type="checkbox"
                     checked={
@@ -756,7 +754,7 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
                         return next;
                       });
                     }}
-                    className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                    className="h-3.5 w-3.5 rounded"
                   />
                 </th>
                 <SortableTh
@@ -764,7 +762,7 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
                   sortKey="name"
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
-                  className="px-3 py-2.5"
+                  className="px-3 py-2"
                 />
                 <SortableTh
                   label={t.docxColPage}
@@ -772,31 +770,31 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
                   align="center"
-                  className="px-3 py-2.5 w-16 text-center"
+                  className="px-3 py-2 w-16 text-center"
                 />
-                <th className="px-3 py-2.5">{t.docxColPreview}</th>
+                <th className="px-3 py-2">{t.docxColPreview}</th>
                 <SortableTh
                   label={t.colRefs}
                   sortKey="refs"
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
                   align="right"
-                  className="px-3 py-2.5 w-16 text-right"
+                  className="px-3 py-2 w-16 text-right"
                 />
                 <SortableTh
                   label={t.colStatus}
                   sortKey="status"
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
-                  className="px-3 py-2.5 w-36"
+                  className="px-3 py-2 w-36"
                 />
-                <th className="px-3 py-2.5 w-36 text-right">{t.colActions}</th>
+                <th className="px-3 py-2 w-36 text-right">{t.colActions}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
+            <tbody className="divide-y divide-border-subtle text-xs">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-16 text-center text-slate-400">
+                  <td colSpan={7} className="py-16 text-center text-ink-faint">
                     {t.docxNoMatchingBookmarks}
                   </td>
                 </tr>
@@ -812,98 +810,103 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
                     const isActive = row.bm.name === activeName;
                     const isChecked = selectedNames.has(row.bm.name);
                     return (
-                    <tr
-                      key={row.bm.name}
-                      onClick={() => {
-                        setActiveName(row.bm.name);
-                        setInspectorTab('details');
-                      }}
-                      className={`cursor-pointer transition-colors ${
-                        isActive
-                          ? 'bg-blue-50/80'
-                          : isChecked
-                            ? 'bg-slate-50'
-                            : 'hover:bg-slate-50/70'
-                      }`}
-                    >
-                      <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => {
-                            setSelectedNames((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(row.bm.name)) next.delete(row.bm.name);
-                              else next.add(row.bm.name);
-                              return next;
-                            });
-                          }}
-                          className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
-                        />
-                      </td>
-                      <td className="px-3 py-2.5 font-mono font-medium text-slate-900 max-w-[180px] truncate">
-                        {row.bm.name}
-                      </td>
-                      <td className="px-3 py-2.5 text-center tabular-nums text-slate-500">
-                        {row.bm.pageNumber ? `P.${row.bm.pageNumber}` : '-'}
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-600 max-w-[240px] truncate">
-                        {row.bm.textPreview || (
-                          <span className="text-slate-400 italic">{t.docxEmptyAnchor}</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums">
-                        <span
-                          className={`inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                            row.refs.length > 0 ? 'bg-blue-50 text-blue-700' : 'text-slate-400'
-                          }`}
-                        >
-                          {row.refs.length}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex flex-wrap gap-1">
-                          {row.categories.length === 0 ? (
-                            <span className="inline-flex items-center gap-0.5 text-[11px] text-emerald-600">
-                              <CheckCircle2 className="h-3 w-3" />
-                              OK
-                            </span>
-                          ) : (
-                            row.categories.map(renderBadge)
+                      <tr
+                        key={row.bm.name}
+                        onClick={() => {
+                          setActiveName(row.bm.name);
+                          setInspectorTab('details');
+                        }}
+                        className={`cursor-pointer transition-colors ${
+                          isActive
+                            ? 'bg-active'
+                            : isChecked
+                              ? 'bg-subtle/70'
+                              : 'hover:bg-subtle/50'
+                        }`}
+                      >
+                        <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => {
+                              setSelectedNames((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(row.bm.name)) next.delete(row.bm.name);
+                                else next.add(row.bm.name);
+                                return next;
+                              });
+                            }}
+                            className="h-3.5 w-3.5 rounded"
+                          />
+                        </td>
+                        <td className="px-3 py-2 font-mono font-medium text-ink max-w-[180px] truncate">
+                          {row.bm.name}
+                        </td>
+                        <td className="px-3 py-2 text-center tabular-nums text-ink-muted">
+                          {row.bm.pageNumber ? `P.${row.bm.pageNumber}` : '-'}
+                        </td>
+                        <td className="px-3 py-2 text-ink-secondary max-w-[240px] truncate">
+                          {row.bm.textPreview || (
+                            <span className="text-ink-faint italic">{t.docxEmptyAnchor}</span>
                           )}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => void handleGotoBookmark(row.bm.name)}
-                            className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-medium text-blue-800 hover:bg-blue-100"
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          <span
+                            className={`inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                              row.refs.length > 0
+                                ? 'bg-accent-soft text-accent-text'
+                                : 'text-ink-faint'
+                            }`}
                           >
-                            <Crosshair className="h-3 w-3" />
-                            {t.liveGotoBtn}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setModalState({ mode: 'edit', bookmark: row.bm })}
-                            title={t.docxEditTitle}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => requestDelete([row.bm.name])}
-                            title={t.batchDelete}
-                            className="rounded p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-600"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                            {row.refs.length}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex flex-wrap gap-1">
+                            {row.categories.length === 0 ? (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-[11px]"
+                                style={{ color: 'var(--status-ok-text)' }}
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                OK
+                              </span>
+                            ) : (
+                              row.categories.map(renderBadge)
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
+                          <div className="inline-flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => void handleGotoBookmark(row.bm.name)}
+                              className="aw-btn aw-btn-soft h-6 px-2 text-[11px]"
+                            >
+                              <Crosshair className="h-3 w-3" />
+                              {t.liveGotoBtn}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setModalState({ mode: 'edit', bookmark: row.bm })}
+                              title={t.docxEditTitle}
+                              className="aw-icon-btn"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => requestDelete([row.bm.name])}
+                              title={t.batchDelete}
+                              className="aw-icon-btn aw-icon-btn-danger"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                   {paddingBottom > 0 && (
                     <tr aria-hidden="true">
                       <td colSpan={7} style={{ height: paddingBottom, padding: 0, border: 0 }} />
@@ -915,160 +918,198 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
           </table>
         </div>
 
-        {/* Right Inspector */}
-        <aside className="w-[370px] shrink-0 border-l border-slate-200 bg-slate-50/60 flex flex-col min-h-0">
-          <div className="shrink-0 flex border-b border-slate-200 bg-white px-2 pt-2 gap-1">
-            <button
-              type="button"
-              onClick={() => setInspectorTab('details')}
-              className={`px-3 py-2 text-xs font-medium border-b-2 transition ${
-                inspectorTab === 'details'
-                  ? 'border-blue-600 text-blue-700'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              {t.inspectorTabDetails}
-            </button>
-            <button
-              type="button"
-              onClick={() => setInspectorTab('dangling')}
-              className={`px-3 py-2 text-xs font-medium border-b-2 transition inline-flex items-center gap-1.5 ${
-                inspectorTab === 'dangling'
-                  ? 'border-rose-600 text-rose-700'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <Link2Off className="h-3.5 w-3.5" />
-              {fmt(t.docxDanglingTab, { n: snapshot.danglingReferences.length })}
-            </button>
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            {inspectorTab === 'dangling' ? (
-              snapshot.danglingReferences.length === 0 ? (
-                <div className="text-center py-10 text-xs text-slate-400">{t.docxDanglingEmpty}</div>
-              ) : (
-                <div className="space-y-2">
-                  <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-[11px] text-rose-800">
-                    {t.docxDanglingWarn}
-                  </div>
-                  {snapshot.danglingReferences.map((ref, idx) => (
-                    <div
-                      key={`${ref.sourceType}_${ref.collectionIndex}_${idx}`}
-                      onClick={() => void handleGotoRef(ref)}
-                      title={t.liveWordGotoRefTip}
-                      className="cursor-pointer rounded-lg bg-white border border-rose-200 p-2.5 space-y-1 hover:bg-rose-50/40"
-                    >
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-mono font-semibold text-rose-700 inline-flex items-center gap-1">
-                          <Crosshair className="h-3 w-3" />
-                          {ref.targetName}
-                        </span>
-                        <span className="text-slate-500">
-                          {ref.pageNumber ? `P.${ref.pageNumber}` : getRefLabel(ref.sourceType)}
-                        </span>
-                      </div>
-                      <div className="font-mono text-[11px] bg-slate-50 rounded px-2 py-1 text-slate-700 break-all">
-                        {ref.instruction}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )
-            ) : !activeRow ? (
-              <div className="h-full flex items-center justify-center text-center text-xs text-slate-400 px-6">
-                {t.docxInspectorEmpty}
-              </div>
+        {/* Collapsible & Resizable Inspector */}
+        <ResizableInspector
+          open={inspectorOpen}
+          onToggle={() => setInspectorOpen((v) => !v)}
+          collapseTitle={t.toggleInspectorHide}
+          expandTitle={t.toggleInspectorShow}
+          header={
+            <div className="flex items-center gap-1 -mb-px">
+              <button
+                type="button"
+                onClick={() => setInspectorTab('details')}
+                className={`px-2.5 py-2 text-xs font-medium border-b-2 transition cursor-pointer ${
+                  inspectorTab === 'details'
+                    ? 'border-accent text-accent-text'
+                    : 'border-transparent text-ink-muted hover:text-ink'
+                }`}
+              >
+                {t.inspectorTabDetails}
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab('dangling')}
+                className={`px-2.5 py-2 text-xs font-medium border-b-2 transition inline-flex items-center gap-1 cursor-pointer ${
+                  inspectorTab === 'dangling'
+                    ? 'border-accent text-accent-text'
+                    : 'border-transparent text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Link2Off className="h-3.5 w-3.5" />
+                {fmt(t.docxDanglingTab, { n: snapshot.danglingReferences.length })}
+              </button>
+            </div>
+          }
+        >
+          {inspectorTab === 'dangling' ? (
+            snapshot.danglingReferences.length === 0 ? (
+              <div className="text-center py-10 text-xs text-ink-faint">{t.docxDanglingEmpty}</div>
             ) : (
-              <>
-                <div className="rounded-xl bg-white border border-slate-200 p-3.5 space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-mono text-sm font-semibold text-slate-900 break-all select-text">
-                        {activeRow.bm.name}
-                      </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">
-                        {activeRow.bm.pageNumber ? `${t.docxColPage}: P.${activeRow.bm.pageNumber}` : ''}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleGotoBookmark(activeRow.bm.name)}
-                      className="shrink-0 inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-700"
-                    >
-                      <Crosshair className="h-3 w-3" />
-                      {t.liveGotoBtn}
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1">{activeRow.categories.map(renderBadge)}</div>
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[11px] font-medium text-slate-500">
-                        {t.docxColPreview}
+              <div className="space-y-2">
+                <div
+                  className="rounded-lg border p-3 text-[11px]"
+                  style={{
+                    backgroundColor: 'var(--status-danger-bg)',
+                    borderColor: 'var(--status-danger-border)',
+                    color: 'var(--status-danger-text)',
+                  }}
+                >
+                  {t.docxDanglingWarn}
+                </div>
+                {snapshot.danglingReferences.map((ref, idx) => (
+                  <div
+                    key={`${ref.sourceType}_${ref.collectionIndex}_${idx}`}
+                    onClick={() => void handleGotoRef(ref)}
+                    title={t.liveWordGotoRefTip}
+                    className="cursor-pointer rounded-lg bg-surface border p-2.5 space-y-1 hover:bg-subtle/60 transition"
+                    style={{ borderColor: 'var(--status-danger-border)' }}
+                  >
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span
+                        className="font-mono font-semibold inline-flex items-center gap-1"
+                        style={{ color: 'var(--status-danger-text)' }}
+                      >
+                        <Crosshair className="h-3 w-3" />
+                        {ref.targetName}
                       </span>
-                      {activeRow.bm.fullText && (
-                        <CopyButton
-                          text={activeRow.bm.fullText}
-                          title={t.copyText}
-                          onCopied={() => onToast(t.copiedToast, 'info')}
-                        />
-                      )}
+                      <span className="text-ink-muted">
+                        {ref.pageNumber ? `P.${ref.pageNumber}` : getRefLabel(ref.sourceType)}
+                      </span>
                     </div>
-                    <pre className="rounded-lg bg-slate-900 text-sky-200 p-2.5 text-[11px] whitespace-pre-wrap break-all max-h-40 overflow-auto select-text">
-                      {activeRow.bm.fullText || t.docxEmptyAnchor}
-                    </pre>
+                    <div className="font-mono text-[11px] bg-subtle rounded px-2 py-1 text-ink-secondary break-all">
+                      {ref.instruction}
+                    </div>
                   </div>
+                ))}
+              </div>
+            )
+          ) : !activeRow ? (
+            <div className="h-full flex items-center justify-center text-center text-xs text-ink-faint px-6">
+              {t.docxInspectorEmpty}
+            </div>
+          ) : (
+            <>
+              <div className="rounded-lg bg-surface border border-hairline p-3 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-mono text-[13px] font-semibold text-ink break-all select-text">
+                      {activeRow.bm.name}
+                    </div>
+                    <div className="text-[11px] text-ink-muted mt-0.5">
+                      {activeRow.bm.pageNumber
+                        ? `${t.docxColPage}: P.${activeRow.bm.pageNumber}`
+                        : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleGotoBookmark(activeRow.bm.name)}
+                    className="aw-btn aw-btn-primary h-6 px-2 text-[11px] shrink-0"
+                  >
+                    <Crosshair className="h-3 w-3" />
+                    {t.liveGotoBtn}
+                  </button>
                 </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-semibold text-slate-800">{t.docxReferencesTitle}</h4>
-                    <span className="text-[11px] text-slate-500 tabular-nums">
-                      {activeRow.refs.length}
+                {activeRow.categories.length > 0 && (
+                  <div className="flex flex-wrap gap-1">{activeRow.categories.map(renderBadge)}</div>
+                )}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] font-medium text-ink-muted">
+                      {t.docxColPreview}
                     </span>
+                    {activeRow.bm.fullText && (
+                      <CopyButton
+                        text={activeRow.bm.fullText}
+                        title={t.copyText}
+                        onCopied={() => onToast(t.copiedToast, 'info')}
+                      />
+                    )}
                   </div>
-                  {activeRow.refs.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-slate-200 bg-white p-4 text-center text-[11px] text-slate-400">
-                      {t.docxNoReferences}
-                    </div>
-                  ) : (
-                    activeRow.refs.map((ref, idx) => {
-                      const before = ref.instruction.slice(0, ref.matchStart);
-                      const hit = ref.instruction.slice(ref.matchStart, ref.matchEnd);
-                      const after = ref.instruction.slice(ref.matchEnd);
-                      return (
-                        <div
-                          key={`${ref.sourceType}_${ref.collectionIndex}_${idx}`}
-                          onClick={() => void handleGotoRef(ref)}
-                          title={t.liveWordGotoRefTip}
-                          className="cursor-pointer rounded-lg bg-white border border-slate-200 p-2.5 space-y-1.5 hover:border-blue-400 hover:bg-blue-50/30 transition"
-                        >
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="font-medium text-slate-800 inline-flex items-center gap-1">
-                              <Crosshair className="h-3 w-3 text-blue-600" />
-                              {ref.pageNumber ? `P.${ref.pageNumber}` : `#${ref.collectionIndex}`}
-                            </span>
-                            <span className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-blue-50 text-blue-700">
-                              {getRefLabel(ref.sourceType)}
-                            </span>
-                          </div>
-                          <div className="font-mono text-[11px] text-slate-700 bg-slate-50 rounded px-2 py-1 break-all">
-                            <span>{before}</span>
-                            <mark className="bg-amber-200 text-slate-950 rounded px-0.5 font-semibold">
-                              {hit}
-                            </mark>
-                            <span>{after}</span>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
+                  <pre className="rounded-md bg-code text-sky-200 p-2.5 text-[11px] whitespace-pre-wrap break-all max-h-40 overflow-auto select-text">
+                    {activeRow.bm.fullText || t.docxEmptyAnchor}
+                  </pre>
                 </div>
-              </>
-            )}
-          </div>
-        </aside>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-semibold text-ink">{t.docxReferencesTitle}</h4>
+                  <span className="text-[11px] text-ink-muted tabular-nums">
+                    {activeRow.refs.length}
+                  </span>
+                </div>
+                {activeRow.refs.length === 0 ? (
+                  <div className="rounded-lg border border-hairline bg-surface p-3.5 text-center text-[11px] text-ink-faint">
+                    {t.docxNoReferences}
+                  </div>
+                ) : (
+                  activeRow.refs.map((ref, idx) => {
+                    const before = ref.instruction.slice(0, ref.matchStart);
+                    const hit = ref.instruction.slice(ref.matchStart, ref.matchEnd);
+                    const after = ref.instruction.slice(ref.matchEnd);
+                    return (
+                      <div
+                        key={`${ref.sourceType}_${ref.collectionIndex}_${idx}`}
+                        onClick={() => void handleGotoRef(ref)}
+                        title={t.liveWordGotoRefTip}
+                        className="cursor-pointer rounded-lg bg-surface border border-hairline p-2.5 space-y-1.5 hover:border-accent-border hover:bg-accent-soft/40 transition"
+                      >
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-medium text-ink inline-flex items-center gap-1">
+                            <Crosshair className="h-3 w-3 text-accent-text" />
+                            {ref.pageNumber ? `P.${ref.pageNumber}` : `#${ref.collectionIndex}`}
+                          </span>
+                          <span className="aw-badge aw-badge-info">
+                            {getRefLabel(ref.sourceType)}
+                          </span>
+                        </div>
+                        <div className="font-mono text-[11px] text-ink-secondary bg-subtle rounded px-2 py-1 break-all">
+                          <span>{before}</span>
+                          <mark
+                            className="rounded px-0.5 font-semibold"
+                            style={{
+                              backgroundColor: 'var(--status-warn-border)',
+                              color: '#101828',
+                            }}
+                          >
+                            {hit}
+                          </mark>
+                          <span>{after}</span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </>
+          )}
+        </ResizableInspector>
       </div>
+
+      {/* Slim Desktop Status Bar */}
+      <footer className="shrink-0 h-[26px] bg-subtle border-t border-hairline px-4 flex items-center justify-between gap-3 text-[11px] text-ink-muted select-none">
+        <div className="flex items-center gap-1.5 min-w-0 truncate">
+          <Info className="h-3 w-3 shrink-0 text-accent-text" />
+          <span className="truncate">{t.liveWordSafetyHint}</span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0 tabular-nums">
+          <span>
+            {filtered.length} / {enriched.length}
+          </span>
+        </div>
+      </footer>
 
       {/* Add / Edit Modal */}
       {modalState && (
@@ -1121,12 +1162,26 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
           onConfirm={() => void executeDelete(pendingDeleteNames)}
         >
           {pendingStats.protectedCount > 0 && (
-            <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-rose-800">
+            <div
+              className="rounded-lg border p-3"
+              style={{
+                backgroundColor: 'var(--status-danger-bg)',
+                borderColor: 'var(--status-danger-border)',
+                color: 'var(--status-danger-text)',
+              }}
+            >
               {fmt(t.docxDangerDeleteProtected, { n: pendingStats.protectedCount })}
             </div>
           )}
           {pendingStats.referencedCount > 0 && (
-            <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-amber-900">
+            <div
+              className="rounded-lg border p-3"
+              style={{
+                backgroundColor: 'var(--status-warn-bg)',
+                borderColor: 'var(--status-warn-border)',
+                color: 'var(--status-warn-text)',
+              }}
+            >
               {fmt(t.docxDangerDeleteReferenced, { n: pendingStats.referencedCount })}
             </div>
           )}

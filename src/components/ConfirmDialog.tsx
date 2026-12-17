@@ -29,55 +29,44 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 }) => {
   return (
     <ModalShell onClose={onCancel} ariaLabel={title} maxWidthClass="max-w-md">
-      <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
-          <div className="flex items-center gap-2">
-            {tone === 'danger' ? (
-              <AlertTriangle className="h-4 w-4 text-rose-600" />
-            ) : (
-              <ShieldCheck className="h-4 w-4 text-emerald-600" />
-            )}
-            <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
-          </div>
-          <button
-            type="button"
-            onClick={onCancel}
-            className="rounded-md p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="p-5 text-xs text-slate-700 space-y-3">{children}</div>
-
-        <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 bg-slate-50/70">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="rounded-lg border border-slate-200 bg-white px-4 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            {t.cancel}
-          </button>
-          {secondaryAction && (
-            <button
-              type="button"
-              onClick={secondaryAction.onClick}
-              className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-            >
-              {secondaryAction.label}
-            </button>
+      <div className="flex items-center justify-between px-4 py-3 border-b border-hairline bg-subtle/60">
+        <div className="flex items-center gap-2">
+          {tone === 'danger' ? (
+            <AlertTriangle className="h-4 w-4 shrink-0" style={{ color: 'var(--status-danger-dot)' }} />
+          ) : (
+            <ShieldCheck className="h-4 w-4 shrink-0 text-accent-text" />
           )}
-          <button
-            type="button"
-            onClick={onConfirm}
-            className={`rounded-lg px-4 py-1.5 text-xs font-medium text-white ${
-              tone === 'danger'
-                ? 'bg-rose-600 hover:bg-rose-700'
-                : 'bg-emerald-600 hover:bg-emerald-700'
-            }`}
-          >
-            {confirmLabel}
-          </button>
+          <h3 className="text-[13px] font-semibold text-ink">{title}</h3>
         </div>
-      </ModalShell>
+        <button
+          type="button"
+          onClick={onCancel}
+          aria-label={t.close}
+          className="aw-icon-btn"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="p-4 text-xs text-ink-secondary space-y-3 overflow-y-auto">{children}</div>
+
+      <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-2.5 border-t border-hairline bg-subtle/60">
+        <button type="button" onClick={onCancel} className="aw-btn">
+          {t.cancel}
+        </button>
+        {secondaryAction && (
+          <button type="button" onClick={secondaryAction.onClick} className="aw-btn aw-btn-primary">
+            {secondaryAction.label}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onConfirm}
+          className={`aw-btn ${tone === 'danger' ? 'aw-btn-danger-solid' : 'aw-btn-primary'}`}
+        >
+          {confirmLabel}
+        </button>
+      </div>
+    </ModalShell>
   );
 };

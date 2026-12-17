@@ -4,8 +4,19 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Office·WPS 名称书签助手 — Office &amp; WPS Name &amp; Bookmark Assistant</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('snm_theme');
+          var theme = saved === 'dark' || saved === 'light' ? saved : 'light';
+          document.documentElement.dataset.theme = theme;
+        } catch (e) {
+          document.documentElement.dataset.theme = 'light';
+        }
+      })();
+    </script>
   </head>
-  <body class="bg-slate-50 text-slate-900 antialiased selection:bg-emerald-200/70">
+  <body class="bg-canvas text-ink antialiased selection:bg-accent-soft selection:text-ink">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

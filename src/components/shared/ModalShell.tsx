@@ -31,7 +31,8 @@ export const ModalShell: React.FC<ModalShellProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center bg-slate-900/45 backdrop-blur-[1px] p-4`}
+      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center p-4 backdrop-blur-[1px]`}
+      style={{ backgroundColor: 'var(--backdrop)' }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -42,7 +43,8 @@ export const ModalShell: React.FC<ModalShellProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
-        className={`w-full ${maxWidthClass} rounded-xl bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[88vh]`}
+        style={{ boxShadow: 'var(--shadow-modal)' }}
+        className={`w-full ${maxWidthClass} rounded-xl bg-surface text-ink border border-hairline overflow-hidden flex flex-col max-h-[88vh]`}
       >
         {children}
       </div>

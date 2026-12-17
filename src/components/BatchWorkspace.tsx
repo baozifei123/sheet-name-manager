@@ -28,6 +28,8 @@ import { writeDocxChangesAsync, writeWorkbookChangesAsync } from '../workers/oox
 import { fmt, type Translations } from '../i18n';
 import { saveBatchOutputs, saveTextFile } from '../platform/bridge';
 import { loadPreferences, savePreferences } from '../platform/preferences';
+import { ExportMenu } from './shared/ExportMenu';
+import { ResizableInspector } from './shared/ResizableInspector';
 import {
   SortableTh,
   nextSortState,
@@ -71,6 +73,7 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
 }) => {
   const [rule, setRule] = useState<CleanupRule>(() => loadPreferences().sheetCleanRule);
   const [docRule, setDocRule] = useState<DocxCleanupRule>(() => loadPreferences().docCleanRule);
+  const [rulesOpen, setRulesOpen] = useState(true);
 
   const updateSheetRule = (patch: Partial<CleanupRule>) => {
     setRule((prev) => {
@@ -349,32 +352,24 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
   };
 
   return (
-    <div className="flex h-full min-h-0 overflow-hidden">
+    <div className="flex h-full min-h-0 overflow-hidden bg-canvas">
       {/* Left: Batch File Table */}
-      <div className="flex-1 min-w-0 flex flex-col bg-white">
-        <div className="shrink-0 px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onAddFiles}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <Plus className="h-3.5 w-3.5" />
+      <div className="flex-1 min-w-0 flex flex-col bg-surface">
+        <div className="shrink-0 px-4 py-2 border-b border-hairline bg-surface flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button type="button" onClick={onAddFiles} className="aw-btn">
+              <Plus className="h-3.5 w-3.5 text-accent-text" />
               {t.batchAddFiles}
             </button>
-            <button
-              type="button"
-              onClick={onAddFolder}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
+            <button type="button" onClick={onAddFolder} className="aw-btn">
+              <FolderOpen className="h-3.5 w-3.5 text-ink-muted" />
               {t.batchAddFolder}
             </button>
             {items.length > 0 && (
               <button
                 type="button"
                 onClick={onClearAll}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-500 hover:text-rose-600 hover:border-rose-200"
+                className="aw-btn aw-btn-ghost hover:text-ink"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 {t.batchClearList}
@@ -383,78 +378,88 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
           </div>
 
           {items.length > 0 && (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  void handleExportReport(
-                    buildBatchReportMarkdown(reportItems),
-                    'batch-cleanup-report.md',
-                    'Markdown',
-                    'md',
-                  )
-                }
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                <FileText className="h-3.5 w-3.5" />
-                {t.batchExportMd}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void handleExportReport(
-                    buildBatchReportCsv(reportItems),
-                    'batch-cleanup-report.csv',
-                    'CSV',
-                    'csv',
-                  )
-                }
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                <FileText className="h-3.5 w-3.5" />
-                {t.batchExportCsv}
-              </button>
+            <div className="flex items-center gap-1.5">
+              <ExportMenu
+                label={t.exportMenuBtn}
+                items={[
+                  {
+                    label: t.batchExportMd,
+                    onClick: () =>
+                      void handleExportReport(
+                        buildBatchReportMarkdown(reportItems),
+                        'batch-cleanup-report.md',
+                        'Markdown',
+                        'md',
+                      ),
+                  },
+                  {
+                    label: t.batchExportCsv,
+                    onClick: () =>
+                      void handleExportReport(
+                        buildBatchReportCsv(reportItems),
+                        'batch-cleanup-report.csv',
+                        'CSV',
+                        'csv',
+                      ),
+                  },
+                ]}
+              />
+              {!rulesOpen && (
+                <button
+                  type="button"
+                  disabled={items.length === 0 || running}
+                  onClick={handleRunBatchClean}
+                  className="aw-btn aw-btn-primary"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  {running && progress
+                    ? `${progress.completed}/${progress.total}...`
+                    : `${t.batchRunClean} (${totalToCleanFiles})`}
+                </button>
+              )}
             </div>
           )}
         </div>
 
         <div ref={tableScrollRef} className="flex-1 overflow-auto">
           {items.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center p-10 text-center">
-              <div className="h-14 w-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center mb-4">
-                <FolderOpen className="h-7 w-7 text-emerald-600" />
-              </div>
-              <h3 className="text-base font-semibold text-slate-900">{t.batchEmptyTitle}</h3>
-              <p className="text-xs text-slate-500 max-w-md mt-1.5 leading-relaxed">
-                {t.batchEmptySubtitle}
-              </p>
-              <div className="mt-5 flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={onAddFiles}
-                  className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-                >
-                  {t.openFiles}
-                </button>
-                <button
-                  type="button"
-                  onClick={onAddFolder}
-                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  {t.openFolder}
-                </button>
+            <div className="h-full flex flex-col items-center justify-center p-6 text-center bg-canvas">
+              <div className="max-w-md w-full rounded-lg border border-hairline bg-surface p-6 shadow-xs">
+                <div className="mx-auto h-10 w-10 rounded-lg bg-accent-soft border border-accent-border flex items-center justify-center mb-3">
+                  <FolderOpen className="h-5 w-5 text-accent-text" />
+                </div>
+                <h3 className="text-sm font-semibold text-ink">{t.batchEmptyTitle}</h3>
+                <p className="text-xs text-ink-muted mt-1.5 leading-relaxed">
+                  {t.batchEmptySubtitle}
+                </p>
+                <div className="mt-5 flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onAddFiles}
+                    className="aw-btn aw-btn-primary h-8 px-3.5"
+                  >
+                    {t.openFiles}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onAddFolder}
+                    className="aw-btn h-8 px-3.5"
+                  >
+                    {t.openFolder}
+                  </button>
+                </div>
               </div>
             </div>
           ) : (
             <table className="w-full text-left border-collapse">
-              <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
+              <thead className="sticky top-0 z-10 bg-subtle border-b border-hairline text-[11px] font-semibold text-ink-muted uppercase tracking-wider">
                 <tr>
                   <SortableTh
                     label={t.batchColFile}
                     sortKey="file"
                     sort={sort}
                     onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
-                    className="px-4 py-2.5"
+                    className="px-4 py-2"
                   />
                   <SortableTh
                     label={t.batchColHealth}
@@ -462,7 +467,7 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                     sort={sort}
                     onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
                     align="center"
-                    className="px-3 py-2.5 w-20 text-center"
+                    className="px-3 py-2 w-20 text-center"
                   />
                   <SortableTh
                     label={t.batchColNames}
@@ -470,28 +475,28 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                     sort={sort}
                     onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
                     align="right"
-                    className="px-3 py-2.5 w-20 text-right"
+                    className="px-3 py-2 w-20 text-right"
                   />
-                  <th className="px-3 py-2.5">{t.batchColIssues}</th>
+                  <th className="px-3 py-2">{t.batchColIssues}</th>
                   <SortableTh
                     label={t.batchColToClean}
                     sortKey="clean"
                     sort={sort}
                     onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
                     align="right"
-                    className="px-3 py-2.5 w-20 text-right"
+                    className="px-3 py-2 w-20 text-right"
                   />
                   <SortableTh
                     label={t.batchColStatus}
                     sortKey="status"
                     sort={sort}
                     onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
-                    className="px-3 py-2.5 w-24"
+                    className="px-3 py-2 w-24"
                   />
-                  <th className="px-3 py-2.5 w-24 text-right">{t.colActions}</th>
+                  <th className="px-3 py-2 w-24 text-right">{t.colActions}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
+              <tbody className="divide-y divide-border-subtle text-xs">
                 {paddingTop > 0 && (
                   <tr aria-hidden="true">
                     <td colSpan={7} style={{ height: paddingTop, padding: 0, border: 0 }} />
@@ -508,46 +513,52 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                       ? item.docAnalysis?.summary.total
                       : item.analysis?.summary.total;
                   return (
-                    <tr key={item.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-2.5">
+                    <tr key={item.id} className="hover:bg-subtle/50 transition-colors">
+                      <td className="px-4 py-2">
                         <div className="flex items-center gap-2 min-w-0">
                           {item.kind === 'document' ? (
-                            <FileText className="h-4 w-4 text-blue-600 shrink-0" />
+                            <FileText
+                              className="h-4 w-4 shrink-0"
+                              style={{ color: 'var(--doc-icon)' }}
+                            />
                           ) : (
-                            <FileSpreadsheet className="h-4 w-4 text-emerald-600 shrink-0" />
+                            <FileSpreadsheet
+                              className="h-4 w-4 shrink-0"
+                              style={{ color: 'var(--sheet-icon)' }}
+                            />
                           )}
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <span
-                                className={`rounded px-1 py-0.2 text-[10px] font-semibold ${
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                                   item.kind === 'document'
-                                    ? 'bg-blue-100 text-blue-700'
-                                    : 'bg-emerald-100 text-emerald-700'
+                                    ? 'aw-badge-info'
+                                    : 'aw-badge-ok'
                                 }`}
                               >
                                 {item.kind === 'document' ? t.batchKindDoc : t.batchKindSheet}
                               </span>
-                              <span className="font-medium text-slate-900 truncate max-w-xs">
+                              <span className="font-medium text-ink truncate max-w-xs">
                                 {item.fileName}
                               </span>
                             </div>
                             {item.filePath && (
-                              <div className="text-[10px] font-mono text-slate-400 truncate max-w-xs">
+                              <div className="text-[10px] font-mono text-ink-faint truncate max-w-xs">
                                 {item.filePath}
                               </div>
                             )}
                           </div>
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 text-center">
+                      <td className="px-3 py-2 text-center">
                         {health !== undefined ? (
                           <span
-                            className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            className={`aw-badge ${
                               health >= 85
-                                ? 'bg-emerald-50 text-emerald-700'
+                                ? 'aw-badge-ok'
                                 : health >= 60
-                                  ? 'bg-amber-50 text-amber-700'
-                                  : 'bg-rose-50 text-rose-700'
+                                  ? 'aw-badge-warn'
+                                  : 'aw-badge-danger'
                             }`}
                           >
                             {health}
@@ -556,64 +567,70 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                           '-'
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-secondary">
                         {totalCount ?? '-'}
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td className="px-3 py-2">
                         {item.error ? (
-                          <span className="inline-flex items-center gap-1 text-rose-600 text-[11px]">
+                          <span
+                            className="inline-flex items-center gap-1 text-[11px]"
+                            style={{ color: 'var(--status-danger-text)' }}
+                          >
                             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                             {item.error}
                           </span>
                         ) : item.kind === 'document' && item.docAnalysis ? (
-                          <div className="flex flex-wrap gap-1 text-[10px]">
+                          <div className="flex flex-wrap gap-1">
                             {item.docAnalysis.summary.junk > 0 && (
-                              <span className="rounded bg-rose-100 text-rose-700 px-1.5 py-0.5 font-medium">
+                              <span className="aw-badge aw-badge-danger">
                                 {t.docxFilterJunk} {item.docAnalysis.summary.junk}
                               </span>
                             )}
                             {item.docAnalysis.summary.danglingRefs > 0 && (
-                              <span className="rounded bg-orange-100 text-orange-800 px-1.5 py-0.5 font-medium">
+                              <span className="aw-badge aw-badge-orange">
                                 {fmt(t.docxDanglingTab, { n: item.docAnalysis.summary.danglingRefs })}
                               </span>
                             )}
                             {item.docAnalysis.summary.empty > 0 && (
-                              <span className="rounded bg-amber-100 text-amber-800 px-1.5 py-0.5 font-medium">
+                              <span className="aw-badge aw-badge-warn">
                                 {t.docxFilterEmpty} {item.docAnalysis.summary.empty}
                               </span>
                             )}
                             {item.docAnalysis.summary.junk === 0 &&
                               item.docAnalysis.summary.danglingRefs === 0 && (
-                                <span className="inline-flex items-center gap-0.5 text-emerald-600">
+                                <span
+                                  className="inline-flex items-center gap-0.5 text-[11px]"
+                                  style={{ color: 'var(--status-ok-text)' }}
+                                >
                                   <CheckCircle2 className="h-3 w-3" />
                                   Clean
                                 </span>
                               )}
                           </div>
                         ) : item.analysis ? (
-                          <div className="flex flex-wrap gap-1 text-[10px]">
+                          <div className="flex flex-wrap gap-1">
                             {item.analysis.summary.error > 0 && (
-                              <span className="rounded bg-rose-100 text-rose-700 px-1.5 py-0.5 font-medium">
+                              <span className="aw-badge aw-badge-danger">
                                 {t.filterError} {item.analysis.summary.error}
                               </span>
                             )}
                             {item.analysis.summary.external > 0 && (
-                              <span className="rounded bg-orange-100 text-orange-800 px-1.5 py-0.5 font-medium">
+                              <span className="aw-badge aw-badge-orange">
                                 {t.filterExternal} {item.analysis.summary.external}
                               </span>
                             )}
                             {item.analysis.summary.hidden > 0 && (
-                              <span className="rounded bg-purple-100 text-purple-700 px-1.5 py-0.5 font-medium">
+                              <span className="aw-badge aw-badge-purple">
                                 {t.filterHidden} {item.analysis.summary.hidden}
                               </span>
                             )}
                             {item.analysis.summary.dynamicRef > 0 && (
-                              <span className="rounded bg-amber-100 text-amber-800 px-1.5 py-0.5 font-medium">
+                              <span className="aw-badge aw-badge-warn">
                                 {t.filterDynamicRef} {item.analysis.summary.dynamicRef}
                               </span>
                             )}
                             {item.analysis.summary.unused > 0 && (
-                              <span className="rounded bg-slate-100 text-slate-600 px-1.5 py-0.5 font-medium">
+                              <span className="aw-badge aw-badge-neutral">
                                 {t.filterUnused} {item.analysis.summary.unused}
                               </span>
                             )}
@@ -621,7 +638,10 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                               item.analysis.summary.external === 0 &&
                               item.analysis.summary.hidden === 0 &&
                               item.analysis.summary.unused === 0 && (
-                                <span className="inline-flex items-center gap-0.5 text-emerald-600">
+                                <span
+                                  className="inline-flex items-center gap-0.5 text-[11px]"
+                                  style={{ color: 'var(--status-ok-text)' }}
+                                >
                                   <CheckCircle2 className="h-3 w-3" />
                                   Clean
                                 </span>
@@ -629,37 +649,34 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                           </div>
                         ) : null}
                       </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-amber-700">
+                      <td
+                        className="px-3 py-2 text-right tabular-nums font-semibold"
+                        style={{
+                          color: toRemoveCount > 0 ? 'var(--status-warn-text)' : 'var(--text-faint)',
+                        }}
+                      >
                         {toRemoveCount > 0 ? `-${toRemoveCount}` : '0'}
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td className="px-3 py-2">
                         {item.status === 'cleaned' && (
-                          <span className="rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 text-[10px] font-medium">
-                            {t.statusCleaned}
-                          </span>
+                          <span className="aw-badge aw-badge-ok">{t.statusCleaned}</span>
                         )}
                         {item.status === 'skipped' && (
-                          <span className="rounded-full bg-slate-100 text-slate-600 px-2 py-0.5 text-[10px] font-medium">
-                            {t.statusSkipped}
-                          </span>
+                          <span className="aw-badge aw-badge-neutral">{t.statusSkipped}</span>
                         )}
                         {item.status === 'pending' && (
-                          <span className="rounded-full bg-amber-50 text-amber-700 px-2 py-0.5 text-[10px] font-medium">
-                            {t.statusPending}
-                          </span>
+                          <span className="aw-badge aw-badge-warn">{t.statusPending}</span>
                         )}
                         {item.status === 'error' && (
-                          <span className="rounded-full bg-rose-100 text-rose-700 px-2 py-0.5 text-[10px] font-medium">
-                            {t.statusError}
-                          </span>
+                          <span className="aw-badge aw-badge-danger">{t.statusError}</span>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-right">
+                      <td className="px-3 py-2 text-right">
                         {(item.analysis || item.docAnalysis) && (
                           <button
                             type="button"
                             onClick={() => onInspectSingle(item)}
-                            className="rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                            className="aw-btn h-6 px-2 text-[11px]"
                           >
                             {t.batchInspectSingle}
                           </button>
@@ -679,17 +696,29 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* Right: Cleanup Rules Panel (auto-shows Sheet and/or Doc rules) */}
-      <aside className="w-80 shrink-0 border-l border-slate-200 bg-slate-50/70 p-4 flex flex-col justify-between gap-4 overflow-y-auto">
-        <div className="space-y-4">
-          <h3 className="text-xs font-semibold text-slate-900 uppercase tracking-wider">
+      {/* Right: Collapsible & Resizable Cleanup Rules Panel */}
+      <ResizableInspector
+        open={rulesOpen}
+        onToggle={() => setRulesOpen((v) => !v)}
+        defaultWidth={320}
+        minWidth={280}
+        maxWidth={440}
+        storageKey="snm_batch_rules_width"
+        collapseTitle={t.toggleInspectorHide}
+        expandTitle={t.toggleInspectorShow}
+        header={
+          <h3 className="text-xs font-semibold text-ink uppercase tracking-wider px-1 truncate">
             {t.batchRuleTitle}
           </h3>
-
+        }
+      >
+        <div className="space-y-3.5">
           {(hasSheets || !hasDocs) && (
-            <div className="space-y-2.5">
-              <div className="text-[11px] font-semibold text-emerald-800">{t.liveHostSpreadsheets}</div>
-              <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2 text-xs">
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold text-accent-text">
+                {t.liveHostSpreadsheets}
+              </div>
+              <div className="rounded-lg bg-surface border border-hairline p-3 space-y-2 text-xs">
                 {(
                   [
                     ['removeErrors', t.ruleErrors],
@@ -703,13 +732,13 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                       type="checkbox"
                       checked={rule[key]}
                       onChange={(e) => updateSheetRule({ [key]: e.target.checked })}
-                      className="h-4 w-4 mt-0.5 rounded border-slate-300 text-emerald-600"
+                      className="h-3.5 w-3.5 mt-0.5 rounded"
                     />
-                    <span className="text-slate-700 leading-snug">{label}</span>
+                    <span className="text-ink-secondary leading-snug">{label}</span>
                   </label>
                 ))}
               </div>
-              <div className="rounded-xl bg-white border border-emerald-200 p-3 space-y-2 text-xs">
+              <div className="rounded-lg bg-surface border border-accent-border p-3 space-y-2 text-xs">
                 {(
                   [
                     ['protectBuiltIn', t.ruleProtectBuiltin],
@@ -723,9 +752,9 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                       type="checkbox"
                       checked={rule[key]}
                       onChange={(e) => updateSheetRule({ [key]: e.target.checked })}
-                      className="h-4 w-4 mt-0.5 rounded border-slate-300 text-emerald-600"
+                      className="h-3.5 w-3.5 mt-0.5 rounded"
                     />
-                    <span className="text-slate-700 leading-snug">{label}</span>
+                    <span className="text-ink-secondary leading-snug">{label}</span>
                   </label>
                 ))}
               </div>
@@ -733,9 +762,11 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
           )}
 
           {hasDocs && (
-            <div className="space-y-2.5">
-              <div className="text-[11px] font-semibold text-blue-800">{t.liveHostDocuments}</div>
-              <div className="rounded-xl bg-white border border-blue-200 p-3 space-y-2 text-xs">
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold" style={{ color: 'var(--doc-icon)' }}>
+                {t.liveHostDocuments}
+              </div>
+              <div className="rounded-lg bg-surface border border-hairline p-3 space-y-2 text-xs">
                 {(
                   [
                     ['removeJunk', t.docxRuleJunk],
@@ -751,56 +782,56 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                       type="checkbox"
                       checked={docRule[key]}
                       onChange={(e) => updateDocRule({ [key]: e.target.checked })}
-                      className="h-4 w-4 mt-0.5 rounded border-slate-300 text-blue-600"
+                      className="h-3.5 w-3.5 mt-0.5 rounded"
                     />
-                    <span className="text-slate-700 leading-snug">{label}</span>
+                    <span className="text-ink-secondary leading-snug">{label}</span>
                   </label>
                 ))}
               </div>
             </div>
           )}
-        </div>
 
-        {progress && (
-          <div className="rounded-xl bg-white border border-emerald-200 p-3 space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] font-medium text-emerald-800">
-              <span>
-                {progress.completed} / {progress.total}
-              </span>
-              <span>
-                {progress.total > 0
-                  ? `${Math.round((progress.completed / progress.total) * 100)}%`
-                  : '0%'}
-              </span>
-            </div>
-            <div className="h-1.5 w-full rounded-full bg-emerald-100 overflow-hidden">
-              <div
-                className="h-full bg-emerald-600 transition-all duration-150"
-                style={{
-                  width: `${progress.total > 0 ? Math.round((progress.completed / progress.total) * 100) : 0}%`,
-                }}
-              />
-            </div>
-            {progress.currentFile && (
-              <div className="text-[11px] text-slate-500 truncate" title={progress.currentFile}>
-                {progress.currentFile}
+          {progress && (
+            <div className="rounded-lg bg-surface border border-accent-border p-3 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-medium text-accent-text tabular-nums">
+                <span>
+                  {progress.completed} / {progress.total}
+                </span>
+                <span>
+                  {progress.total > 0
+                    ? `${Math.round((progress.completed / progress.total) * 100)}%`
+                    : '0%'}
+                </span>
               </div>
-            )}
-          </div>
-        )}
+              <div className="h-1.5 w-full rounded-full bg-accent-soft overflow-hidden">
+                <div
+                  className="h-full bg-accent transition-all duration-150"
+                  style={{
+                    width: `${progress.total > 0 ? Math.round((progress.completed / progress.total) * 100) : 0}%`,
+                  }}
+                />
+              </div>
+              {progress.currentFile && (
+                <div className="text-[11px] text-ink-muted truncate" title={progress.currentFile}>
+                  {progress.currentFile}
+                </div>
+              )}
+            </div>
+          )}
 
-        <button
-          type="button"
-          disabled={items.length === 0 || running}
-          onClick={handleRunBatchClean}
-          className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed"
-        >
-          <Play className="h-3.5 w-3.5" />
-          {running && progress
-            ? `${progress.completed}/${progress.total}...`
-            : `${t.batchRunClean} (${totalToCleanFiles})`}
-        </button>
-      </aside>
+          <button
+            type="button"
+            disabled={items.length === 0 || running}
+            onClick={handleRunBatchClean}
+            className="aw-btn aw-btn-primary w-full h-9"
+          >
+            <Play className="h-3.5 w-3.5" />
+            {running && progress
+              ? `${progress.completed}/${progress.total}...`
+              : `${t.batchRunClean} (${totalToCleanFiles})`}
+          </button>
+        </div>
+      </ResizableInspector>
     </div>
   );
 };
