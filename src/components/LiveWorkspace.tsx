@@ -449,12 +449,24 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           res.skippedArrayFormulas > 0
             ? fmt(t.liveSkippedArrayNotice, { n: res.skippedArrayFormulas })
             : '';
+        const protNote =
+          (res.skippedProtectedCells ?? 0) > 0
+            ? fmt(t.liveProtectedSkippedNotice, { n: res.skippedProtectedCells ?? 0 })
+            : '';
+        const retained = res.retainedNames ?? [];
+        const retainedNote =
+          retained.length > 0
+            ? fmt(t.liveInlineRetainedNotice, {
+                n: retained.length,
+                names: retained.slice(0, 3).join(', ') + (retained.length > 3 ? '…' : ''),
+              })
+            : '';
         onToast(
           `${fmt(t.liveInlineDeleteSuccess, {
             formulas: res.updatedFormulas,
             n: res.deletedCount,
-          })}${arrayNote}`,
-          'success',
+          })}${arrayNote}${protNote}${retainedNote}`,
+          retained.length > 0 ? 'info' : 'success',
         );
       } else {
         const deleted = await liveDeleteNames(
@@ -794,6 +806,9 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
 
           {!snapshot.workbook.saved && (
             <span className="aw-badge aw-badge-warn">{t.liveUnsavedBadge}</span>
+          )}
+          {snapshot.workbook.readOnly && (
+            <span className="aw-badge aw-badge-danger">{t.liveReadOnlyBadge}</span>
           )}
 
           <button

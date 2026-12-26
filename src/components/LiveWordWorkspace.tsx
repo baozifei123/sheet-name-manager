@@ -59,7 +59,14 @@ interface LiveWordWorkspaceProps {
   onToast: (message: string, tone?: 'success' | 'info' | 'error') => void;
 }
 
-type LiveWordFilterKey = 'all' | 'junk' | 'protected' | 'hidden' | 'empty' | 'unused';
+type LiveWordFilterKey =
+  | 'all'
+  | 'junk'
+  | 'protected'
+  | 'hidden'
+  | 'empty'
+  | 'crossStructure'
+  | 'unused';
 
 export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
   t,
@@ -155,6 +162,7 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
       if (bm.isJunk) categories.push('junk');
       if (bm.isHidden) categories.push('hidden');
       if (bm.isEmpty) categories.push('empty');
+      if (bm.isCrossStructure) categories.push('crossStructure');
       if (!bm.isProtected && !bm.isJunk && refs.length === 0) categories.push('unused');
       return { bm, refs, categories };
     });
@@ -167,6 +175,7 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
       protected: 0,
       hidden: 0,
       empty: 0,
+      crossStructure: 0,
       unused: 0,
     };
     for (const r of enriched) {
@@ -419,6 +428,12 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
             {t.docxFilterEmpty}
           </span>
         );
+      case 'crossStructure':
+        return (
+          <span key={cat} className="aw-badge aw-badge-info">
+            {t.docxFilterCrossStructure}
+          </span>
+        );
       case 'unused':
         return (
           <span key={cat} className="aw-badge aw-badge-neutral">
@@ -503,6 +518,7 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
     { key: 'protected', label: t.docxFilterProtected, dotVar: 'var(--status-info-dot)' },
     { key: 'hidden', label: t.filterHidden, dotVar: 'var(--status-purple-dot)' },
     { key: 'empty', label: t.docxFilterEmpty, dotVar: 'var(--status-warn-dot)' },
+    { key: 'crossStructure', label: t.docxFilterCrossStructure, dotVar: 'var(--status-info-dot)' },
     { key: 'unused', label: t.filterUnused, dotVar: 'var(--text-faint)' },
   ];
 
@@ -536,6 +552,9 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
 
           {!snapshot.document.saved && (
             <span className="aw-badge aw-badge-warn">{t.liveUnsavedBadge}</span>
+          )}
+          {snapshot.document.readOnly && (
+            <span className="aw-badge aw-badge-danger">{t.liveReadOnlyBadge}</span>
           )}
 
           <button
@@ -1118,7 +1137,9 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
           mode={modalState.mode}
           initialName={modalState.bookmark?.name}
           initialText={modalState.bookmark?.fullText}
-          isTextEditable={true}
+          isTextEditable={
+            modalState.mode === 'add' ? true : !modalState.bookmark?.isCrossStructure
+          }
           selectionPreview={modalState.selectionPreview}
           existingLowerNames={new Set(snapshot.bookmarks.map((b) => b.name.toLowerCase()))}
           onClose={() => setModalState(null)}

@@ -32,6 +32,7 @@ import {
   type CrossFillRecipeOptions,
   type DocxAnalysis,
   type ExcelNameValue,
+  type ManualCrossFillMapping,
   type TargetBookmarkDescriptor,
   type ValueFormatterSpec,
 } from '../core';
@@ -180,9 +181,9 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
 
   // Shared mapping, options, selection & audit trail
   const [options, setOptions] = useState<CrossFillRecipeOptions>(DEFAULT_RECIPE_OPTIONS);
-  const [manualMappings, setManualMappings] = useState<
-    Map<string, { sourceName: string | null; formatter: ValueFormatterSpec }>
-  >(() => new Map());
+  const [manualMappings, setManualMappings] = useState<Map<string, ManualCrossFillMapping>>(
+    () => new Map(),
+  );
   const [selectionOverrides, setSelectionOverrides] = useState<Map<string, boolean>>(() => new Map());
   const [rowFilter, setRowFilter] = useState<RowFilter>('all');
   const [search, setSearch] = useState('');
@@ -312,8 +313,9 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
           name: b.name,
           currentText: b.fullText,
           locationLabel: b.pageNumber ? `P.${b.pageNumber}` : '-',
-          isTextEditable: true,
+          isTextEditable: !b.isCrossStructure,
           isProtected: b.isProtected,
+          structureWarning: b.structureWarning,
         }));
     }
     if (!offlineDocFile) return [];
@@ -389,17 +391,26 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
 
   const updateRowMapping = (
     bookmarkName: string,
-    patch: { sourceName?: string | null; formatter?: ValueFormatterSpec },
+    patch: {
+      sourceName?: string | null;
+      sourceId?: string | null;
+      sourceScope?: string;
+      formatter?: ValueFormatterSpec;
+    },
   ) => {
     setManualMappings((prev) => {
       const next = new Map(prev);
       const row = previewRows.find((r) => r.bookmarkName === bookmarkName);
       const cur = next.get(bookmarkName) ?? {
         sourceName: row?.sourceName ?? null,
+        sourceId: row?.sourceValue?.id ?? null,
+        sourceScope: row?.sourceValue?.scopeName,
         formatter: row?.formatter ?? DEFAULT_FORMATTER,
       };
       next.set(bookmarkName, {
         sourceName: patch.sourceName !== undefined ? patch.sourceName : cur.sourceName,
+        sourceId: patch.sourceId !== undefined ? patch.sourceId : cur.sourceId,
+        sourceScope: patch.sourceScope !== undefined ? patch.sourceScope : cur.sourceScope,
         formatter: patch.formatter !== undefined ? patch.formatter : cur.formatter,
       });
       return next;
@@ -418,6 +429,7 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
       .map((r) => ({
         bookmarkName: r.bookmarkName,
         sourceName: r.sourceName!,
+        sourceId: r.sourceValue?.id,
         sourceScope: r.sourceValue?.scopeName,
         formatter: r.formatter,
       }));
@@ -446,9 +458,14 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
       const text = await file.text();
       const recipe = parseCrossFillRecipe(text);
       setOptions(recipe.options);
-      const nextMap = new Map<string, { sourceName: string | null; formatter: ValueFormatterSpec }>();
+      const nextMap = new Map<string, ManualCrossFillMapping>();
       for (const m of recipe.mappings) {
-        nextMap.set(m.bookmarkName, { sourceName: m.sourceName, formatter: m.formatter });
+        nextMap.set(m.bookmarkName, {
+          sourceName: m.sourceName,
+          sourceId: m.sourceId,
+          sourceScope: m.sourceScope,
+          formatter: m.formatter,
+        });
       }
       setManualMappings(nextMap);
       setSelectionOverrides(new Map());
@@ -1040,17 +1057,29 @@ export const CrossFillWorkspace: React.FC<CrossFillWorkspaceProps> = ({
                         </td>
                         <td className="px-3 py-2">
                           <select
-                            value={row.sourceName ?? ''}
-                            onChange={(e) =>
+                            value={row.sourceValue?.id ?? ''}
+                            onChange={(e) => {
+                              const pickedId = e.target.value;
+                              if (!pickedId) {
+                                updateRowMapping(row.bookmarkName, {
+                                  sourceName: null,
+                                  sourceId: null,
+                                  sourceScope: undefined,
+                                });
+                                return;
+                              }
+                              const picked = activeExcelValues.find((v) => v.id === pickedId);
                               updateRowMapping(row.bookmarkName, {
-                                sourceName: e.target.value || null,
-                              })
-                            }
+                                sourceName: picked?.name ?? null,
+                                sourceId: picked?.id ?? null,
+                                sourceScope: picked?.scopeName,
+                              });
+                            }}
                             className="aw-select w-full px-2 py-1 text-xs font-mono"
                           >
                             <option value="">{t.crossFillUnmapped}</option>
                             {activeExcelValues.map((v) => (
-                              <option key={v.id} value={v.name}>
+                              <option key={v.id} value={v.id}>
                                 {v.name}
                                 {v.scopeName !== 'Workbook' ? ` (${v.scopeName})` : ''}
                               </option>

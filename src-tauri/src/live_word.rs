@@ -25,6 +25,8 @@ pub struct LiveWordBookmarkItem {
     pub is_hidden: bool,
     pub is_protected: bool,
     pub is_junk: bool,
+    pub is_cross_structure: bool,
+    pub structure_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -234,17 +236,100 @@ pub fn rewrite_word_field_bookmark(code: &str, old_name: &str, new_name: &str) -
     Some(out)
 }
 
+/// Structural metrics collected from a Word/WPS `Bookmark.Range` to determine whether
+/// overwriting `Range.Text` is safe or would destroy tables, cells, images, fields, or nested bookmarks.
+#[derive(Debug, Clone, Default)]
+pub struct BookmarkRangeMetrics {
+    pub tables_count: i32,
+    pub cells_count: i32,
+    pub paragraphs_count: i32,
+    pub inline_shapes_count: i32,
+    pub shape_range_count: i32,
+    pub fields_count: i32,
+    pub bookmarks_count: i32,
+    /// True when `tables_count > 0` and the range wraps or extends outside a single cell boundary.
+    pub wraps_or_crosses_table_boundary: bool,
+    pub raw_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BookmarkRangeSafety {
+    Editable,
+    /// Valid single table-cell selection whose range includes trailing `\r\x07` (2) or `\x07` (1).
+    EditableTrimEndChars(i32),
+    BlockedCrossStructure(String),
+}
+
+/// Assess whether a Word bookmark `Range` can safely accept `Range.Text = ...` without destroying
+/// table structures, nested bookmarks, fields, or multi-paragraph formatting.
+pub fn assess_bookmark_range_structure(m: &BookmarkRangeMetrics) -> BookmarkRangeSafety {
+    let mut reasons: Vec<&'static str> = Vec::new();
+    if m.tables_count > 1 || m.wraps_or_crosses_table_boundary {
+        reasons.push("包裹或跨越表格边界");
+    }
+    if m.cells_count > 1 {
+        reasons.push("跨越多个表格单元格");
+    }
+    // Check for interior cell/row end markers (\u{0007}) beyond a single trailing cell-end marker
+    let body_without_trailing_cell_end = m
+        .raw_text
+        .strip_suffix("\r\u{0007}")
+        .or_else(|| m.raw_text.strip_suffix('\u{0007}'))
+        .unwrap_or(&m.raw_text);
+    if body_without_trailing_cell_end.contains('\u{0007}') {
+        reasons.push("包含多个表格单元格结束符");
+    }
+    if m.paragraphs_count > 1 {
+        reasons.push("跨越多个段落");
+    }
+    if m.inline_shapes_count > 0 || m.shape_range_count > 0 {
+        reasons.push("包含图片或图形对象");
+    }
+    if m.fields_count > 0 {
+        reasons.push("内部包含 Word 域代码");
+    }
+    if m.bookmarks_count > 1 {
+        reasons.push("内部嵌套了其他书签");
+    }
+    if !reasons.is_empty() {
+        return BookmarkRangeSafety::BlockedCrossStructure(format!(
+            "跨结构书签（{}）：为防止删除表格或破坏文档结构，已禁止直接覆写正文",
+            reasons.join("、")
+        ));
+    }
+    if m.raw_text.ends_with("\r\u{0007}") {
+        return BookmarkRangeSafety::EditableTrimEndChars(2);
+    }
+    if m.raw_text.ends_with('\u{0007}') {
+        return BookmarkRangeSafety::EditableTrimEndChars(1);
+    }
+    BookmarkRangeSafety::Editable
+}
+
+/// Preflight guard against Word/WPS protected documents (`WdProtectionType::wdNoProtection == -1`).
+pub fn check_word_write_preflight(protection_type: Option<i32>) -> Result<(), String> {
+    if let Some(pt) = protection_type {
+        if pt != -1 {
+            return Err(format!(
+                "当前 Word/WPS 文档处于受保护状态（ProtectionType={pt}），无法修改书签或写入正文。请先解除文档保护后重试。"
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 mod win_word_com {
     use super::*;
     use crate::com_util::{
         attach_active_app, call_method, enumerate_rot_dispatches, get_indexed, get_prop, put_prop,
-        ComGuard, DispCache, SafeVariant,
+        put_prop_restore, ComGuard, DispCache, SafeVariant,
     };
     use std::collections::HashSet;
     use windows::Win32::System::Com::IDispatch;
 
     const WD_ACTIVE_END_PAGE_NUMBER: i32 = 3;
+    const WD_ALERTS_NONE: i32 = 0;
     const STORY_INDEX_STRIDE: i32 = 1_000_000;
     const MAX_STORY_RANGES: usize = 256;
 
@@ -530,6 +615,98 @@ mod win_word_com {
             .to_string()
     }
 
+    fn prop_collection_count(parent: &IDispatch, prop_name: &str) -> i32 {
+        get_prop(parent, prop_name)
+            .ok()
+            .and_then(|v| v.as_dispatch())
+            .and_then(|col| get_prop(&col, "Count").ok())
+            .and_then(|v| v.as_i32())
+            .unwrap_or(0)
+    }
+
+    fn ensure_doc_unprotected(doc: &IDispatch) -> Result<(), String> {
+        let pt = get_prop(doc, "ProtectionType")
+            .ok()
+            .and_then(|v| v.as_i32());
+        check_word_write_preflight(pt)
+    }
+
+    /// Inspect a live Word/WPS `Bookmark.Range` for cross-table / cross-paragraph / nested-bookmark
+    /// hazards before allowing text replacement.
+    fn inspect_bookmark_range_safety(rng: &IDispatch, raw_text: &str) -> BookmarkRangeSafety {
+        let tables_count = prop_collection_count(rng, "Tables");
+        let cells_count = if tables_count > 0 {
+            prop_collection_count(rng, "Cells")
+        } else {
+            0
+        };
+        let paragraphs_count = prop_collection_count(rng, "Paragraphs");
+        let inline_shapes_count = prop_collection_count(rng, "InlineShapes");
+        let shape_range_count = prop_collection_count(rng, "ShapeRange");
+        let fields_count = prop_collection_count(rng, "Fields");
+        let bookmarks_count = prop_collection_count(rng, "Bookmarks");
+
+        // When inside a table, verify the bookmark does NOT engulf or cross outside a single cell.
+        let wraps_or_crosses_table_boundary = if tables_count == 1 && cells_count == 1 {
+            let rng_start = get_prop(rng, "Start").ok().and_then(|v| v.as_i32());
+            let rng_end = get_prop(rng, "End").ok().and_then(|v| v.as_i32());
+            let cell_bounds = get_prop(rng, "Cells")
+                .ok()
+                .and_then(|v| v.as_dispatch())
+                .and_then(|cells| get_indexed(&cells, "Item", vec![SafeVariant::from_i32(1)]).ok())
+                .and_then(|v| v.as_dispatch())
+                .and_then(|cell| get_prop(&cell, "Range").ok())
+                .and_then(|v| v.as_dispatch())
+                .and_then(|cr| {
+                    let cs = get_prop(&cr, "Start").ok()?.as_i32()?;
+                    let ce = get_prop(&cr, "End").ok()?.as_i32()?;
+                    Some((cs, ce))
+                });
+            match (rng_start, rng_end, cell_bounds) {
+                (Some(rs), Some(re), Some((cs, ce))) => rs < cs || re > ce,
+                _ => false,
+            }
+        } else {
+            tables_count > 0 && cells_count == 0
+        };
+
+        let metrics = BookmarkRangeMetrics {
+            tables_count,
+            cells_count,
+            paragraphs_count,
+            inline_shapes_count,
+            shape_range_count,
+            fields_count,
+            bookmarks_count,
+            wraps_or_crosses_table_boundary,
+            raw_text: raw_text.to_string(),
+        };
+        assess_bookmark_range_structure(&metrics)
+    }
+
+    /// Safely overwrite a bookmark's `Range.Text` after enforcing cross-structure protection
+    /// and trimming trailing cell-end markers (`\r\x07`) on valid single-cell selections.
+    fn safe_write_bookmark_range_text(rng: &IDispatch, new_text: &str) -> Result<(), String> {
+        let raw_text = get_prop(rng, "Text")
+            .ok()
+            .and_then(|v| v.as_string())
+            .unwrap_or_default();
+        match inspect_bookmark_range_safety(rng, &raw_text) {
+            BookmarkRangeSafety::BlockedCrossStructure(msg) => return Err(msg),
+            BookmarkRangeSafety::EditableTrimEndChars(trim) => {
+                if let (Some(start), Some(end)) = (
+                    get_prop(rng, "Start").ok().and_then(|v| v.as_i32()),
+                    get_prop(rng, "End").ok().and_then(|v| v.as_i32()),
+                ) {
+                    let safe_end = (end - trim).max(start);
+                    let _ = put_prop(rng, "End", SafeVariant::from_i32(safe_end));
+                }
+            }
+            BookmarkRangeSafety::Editable => {}
+        }
+        put_prop(rng, "Text", SafeVariant::from_str(new_text))
+    }
+
     fn make_preview(text: &str) -> String {
         let single: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let chars: Vec<char> = single.chars().collect();
@@ -590,7 +767,7 @@ mod win_word_com {
                     .ok()
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
-                let (full_text, page_number) =
+                let (full_text, page_number, is_cross_structure, structure_warning) =
                     if let Some(rng) = get_prop(&bm, "Range").ok().and_then(|v| v.as_dispatch()) {
                         let raw = get_prop(&rng, "Text")
                             .ok()
@@ -604,9 +781,19 @@ mod win_word_com {
                         .ok()
                         .and_then(|v| v.as_i32())
                         .filter(|p| *p > 0);
-                        (clean_word_text(&raw), page)
+                        let (cross, warn) = if is_empty {
+                            (false, None)
+                        } else {
+                            match inspect_bookmark_range_safety(&rng, &raw) {
+                                BookmarkRangeSafety::BlockedCrossStructure(msg) => {
+                                    (true, Some(msg))
+                                }
+                                _ => (false, None),
+                            }
+                        };
+                        (clean_word_text(&raw), page, cross, warn)
                     } else {
-                        (String::new(), None)
+                        (String::new(), None, false, None)
                     };
 
                 let text_preview = make_preview(&full_text);
@@ -617,6 +804,8 @@ mod win_word_com {
                     is_hidden: name.starts_with('_'),
                     is_protected: is_protected_bookmark(&name),
                     is_junk: is_junk_bookmark(&name),
+                    is_cross_structure,
+                    structure_warning,
                     name,
                     text_preview,
                     full_text,
@@ -970,6 +1159,7 @@ mod win_word_com {
     ) -> Result<(), String> {
         let _guard = ComGuard::init();
         let (app, doc) = resolve_app_and_doc(host_prog_id, doc_name)?;
+        ensure_doc_unprotected(&doc)?;
         let _ = call_method(&doc, "Activate", vec![]);
         let sel = get_prop(&app, "Selection")?
             .as_dispatch()
@@ -1001,7 +1191,9 @@ mod win_word_com {
         sync_refs: bool,
     ) -> Result<LiveWordEditResult, String> {
         let _guard = ComGuard::init();
-        let (_app, doc) = resolve_app_and_doc(host_prog_id, doc_name)?;
+        let (app, doc) = resolve_app_and_doc(host_prog_id, doc_name)?;
+        ensure_doc_unprotected(&doc)?;
+        let _screen_guard = WordScreenGuard::enter(&app);
         let bms = get_prop(&doc, "Bookmarks")?
             .as_dispatch()
             .ok_or("Bookmarks unavailable")?;
@@ -1017,8 +1209,9 @@ mod win_word_com {
         let name_changed = old_name != new_name;
         let same_name_ignore_case = old_name.eq_ignore_ascii_case(new_name);
         if let Some(txt) = new_text {
-            // Setting Range.Text in Word/WPS deletes the old bookmark; re-add on the same Range immediately!
-            put_prop(&rng, "Text", SafeVariant::from_str(txt))?;
+            // Validate cross-structure safety & trim trailing cell-end marker before writing Range.Text;
+            // Setting Range.Text deletes the old bookmark, so re-add on the same Range immediately!
+            safe_write_bookmark_range_text(&rng, txt)?;
             let _ = call_method(
                 &bms,
                 "Add",
@@ -1167,6 +1360,7 @@ mod win_word_com {
     ) -> Result<usize, String> {
         let _guard = ComGuard::init();
         let (_app, doc) = resolve_app_and_doc(host_prog_id, doc_name)?;
+        ensure_doc_unprotected(&doc)?;
         let bms = get_prop(&doc, "Bookmarks")?
             .as_dispatch()
             .ok_or("Bookmarks unavailable")?;
@@ -1194,35 +1388,71 @@ mod win_word_com {
 
     struct WordScreenGuard {
         app: IDispatch,
-        prev: bool,
+        prev_screen: bool,
+        prev_alerts: Option<i32>,
     }
 
     impl WordScreenGuard {
         fn enter(app: &IDispatch) -> Self {
-            let prev = get_prop(app, "ScreenUpdating")
+            let prev_screen = get_prop(app, "ScreenUpdating")
                 .ok()
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
+            let prev_alerts = get_prop(app, "DisplayAlerts").ok().and_then(|v| v.as_i32());
             let _ = put_prop(app, "ScreenUpdating", SafeVariant::from_bool(false));
+            let _ = put_prop(app, "DisplayAlerts", SafeVariant::from_i32(WD_ALERTS_NONE));
             Self {
                 app: app.clone(),
-                prev,
+                prev_screen,
+                prev_alerts,
             }
         }
     }
 
     impl Drop for WordScreenGuard {
         fn drop(&mut self) {
-            let _ = put_prop(
+            if let Some(alerts) = self.prev_alerts {
+                let _ = put_prop_restore(&self.app, "DisplayAlerts", SafeVariant::from_i32(alerts));
+            }
+            let _ = put_prop_restore(
                 &self.app,
                 "ScreenUpdating",
-                SafeVariant::from_bool(self.prev),
+                SafeVariant::from_bool(self.prev_screen),
             );
         }
     }
 
+    /// Wraps a batch Word operation in a single custom UndoRecord so the user can revert
+    /// all bookmark fills with one Ctrl+Z (gracefully degrades on WPS builds without UndoRecord).
+    struct WordUndoRecordGuard {
+        undo_record: Option<IDispatch>,
+    }
+
+    impl WordUndoRecordGuard {
+        fn enter(app: &IDispatch, label: &str) -> Self {
+            let undo_record = get_prop(app, "UndoRecord")
+                .ok()
+                .and_then(|v| v.as_dispatch())
+                .and_then(|ur| {
+                    call_method(&ur, "StartCustomRecord", vec![SafeVariant::from_str(label)])
+                        .ok()
+                        .map(|_| ur)
+                });
+            Self { undo_record }
+        }
+    }
+
+    impl Drop for WordUndoRecordGuard {
+        fn drop(&mut self) {
+            if let Some(ref ur) = self.undo_record {
+                let _ = call_method(ur, "EndCustomRecord", vec![]);
+            }
+        }
+    }
+
     /// Batch-fill multiple bookmarks in an open Word / WPS document while preserving each bookmark
-    /// wrapper (`Range.Text = ...` + immediate `Bookmarks.Add`), then refresh all story-range fields once.
+    /// wrapper (`Range.Text = ...` + immediate `Bookmarks.Add`), blocking cross-structure ranges,
+    /// wrapping in a single UndoRecord, and refreshing all story-range fields once.
     pub fn batch_fill_bookmarks(
         host_prog_id: &str,
         doc_name: &str,
@@ -1230,7 +1460,9 @@ mod win_word_com {
     ) -> Result<LiveWordBatchFillResult, String> {
         let _guard = ComGuard::init();
         let (app, doc) = resolve_app_and_doc(host_prog_id, doc_name)?;
+        ensure_doc_unprotected(&doc)?;
         let _screen_guard = WordScreenGuard::enter(&app);
+        let _undo_guard = WordUndoRecordGuard::enter(&app, "Office·WPS 名称书签助手 - 批量填值");
 
         let bms = get_prop(&doc, "Bookmarks")?
             .as_dispatch()
@@ -1275,7 +1507,7 @@ mod win_word_com {
                     continue;
                 }
             };
-            if let Err(err) = put_prop(&rng, "Text", SafeVariant::from_str(&item.text)) {
+            if let Err(err) = safe_write_bookmark_range_text(&rng, &item.text) {
                 failed_count += 1;
                 results.push(LiveWordBatchFillItemResult {
                     name: item.name.clone(),
@@ -1486,6 +1718,140 @@ mod tests {
                 .unwrap_or_else(|| panic!("expected rewrite for {}", c.instruction));
             assert_eq!(actual, c.expected, "rewrite mismatch for {}", c.instruction);
         }
+    }
+
+    #[test]
+    fn allows_single_paragraph_and_single_table_cell_with_marker_trimming() {
+        let plain = BookmarkRangeMetrics {
+            paragraphs_count: 1,
+            bookmarks_count: 1,
+            raw_text: "1,234.56万元".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            assess_bookmark_range_structure(&plain),
+            BookmarkRangeSafety::Editable
+        );
+
+        // Single table cell containing only inner text (no cell-end marker)
+        let single_cell_inner = BookmarkRangeMetrics {
+            tables_count: 1,
+            cells_count: 1,
+            paragraphs_count: 1,
+            bookmarks_count: 1,
+            wraps_or_crosses_table_boundary: false,
+            raw_text: "1,234.56".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            assess_bookmark_range_structure(&single_cell_inner),
+            BookmarkRangeSafety::Editable
+        );
+
+        // Single table cell selection including trailing \r\x07 end-of-cell marker -> safely trimmed
+        let single_cell_full = BookmarkRangeMetrics {
+            tables_count: 1,
+            cells_count: 1,
+            paragraphs_count: 1,
+            bookmarks_count: 1,
+            wraps_or_crosses_table_boundary: false,
+            raw_text: "1,234.56\r\u{0007}".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            assess_bookmark_range_structure(&single_cell_full),
+            BookmarkRangeSafety::EditableTrimEndChars(2)
+        );
+    }
+
+    #[test]
+    fn blocks_cross_table_multi_cell_multi_paragraph_and_nested_bookmarks() {
+        // Spans 2 cells in a table -> must block (would delete table cells!)
+        let multi_cell = BookmarkRangeMetrics {
+            tables_count: 1,
+            cells_count: 2,
+            paragraphs_count: 1,
+            bookmarks_count: 1,
+            raw_text: "A\r\u{0007}B\r\u{0007}".to_string(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            assess_bookmark_range_structure(&multi_cell),
+            BookmarkRangeSafety::BlockedCrossStructure(_)
+        ));
+
+        // Wraps an entire 1x1 table or crosses outside table boundary -> must block
+        let wraps_table = BookmarkRangeMetrics {
+            tables_count: 1,
+            cells_count: 1,
+            paragraphs_count: 1,
+            bookmarks_count: 1,
+            wraps_or_crosses_table_boundary: true,
+            raw_text: "Title\rCell\r\u{0007}".to_string(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            assess_bookmark_range_structure(&wraps_table),
+            BookmarkRangeSafety::BlockedCrossStructure(_)
+        ));
+
+        // Multi-paragraph bookmark -> must block
+        let multi_para = BookmarkRangeMetrics {
+            paragraphs_count: 2,
+            bookmarks_count: 1,
+            raw_text: "Line 1\rLine 2".to_string(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            assess_bookmark_range_structure(&multi_para),
+            BookmarkRangeSafety::BlockedCrossStructure(_)
+        ));
+
+        // Contains embedded Word field -> must block
+        let with_field = BookmarkRangeMetrics {
+            paragraphs_count: 1,
+            fields_count: 1,
+            bookmarks_count: 1,
+            raw_text: "REF Total".to_string(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            assess_bookmark_range_structure(&with_field),
+            BookmarkRangeSafety::BlockedCrossStructure(_)
+        ));
+
+        // Contains nested inner bookmark -> must block
+        let nested_bm = BookmarkRangeMetrics {
+            paragraphs_count: 1,
+            bookmarks_count: 2,
+            raw_text: "Outer Inner".to_string(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            assess_bookmark_range_structure(&nested_bm),
+            BookmarkRangeSafety::BlockedCrossStructure(_)
+        ));
+
+        // Contains inline image/shape -> must block
+        let with_img = BookmarkRangeMetrics {
+            paragraphs_count: 1,
+            inline_shapes_count: 1,
+            bookmarks_count: 1,
+            raw_text: "/".to_string(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            assess_bookmark_range_structure(&with_img),
+            BookmarkRangeSafety::BlockedCrossStructure(_)
+        ));
+    }
+
+    #[test]
+    fn blocks_word_writes_when_document_is_protected() {
+        assert!(check_word_write_preflight(None).is_ok());
+        assert!(check_word_write_preflight(Some(-1)).is_ok()); // wdNoProtection
+        assert!(check_word_write_preflight(Some(0)).is_err()); // wdAllowOnlyRevisions
+        assert!(check_word_write_preflight(Some(3)).is_err()); // wdAllowOnlyReading
     }
 
     #[cfg(windows)]

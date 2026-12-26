@@ -369,6 +369,9 @@ export interface Translations {
   unsavedCloseDiscardBtn: string;
   liveHostShortSheets: string;
   liveHostShortDocs: string;
+  liveReadOnlyBadge: string;
+  liveInlineRetainedNotice: string;
+  liveProtectedSkippedNotice: string;
 }
 
 const zh: Translations = {
@@ -735,6 +738,9 @@ const zh: Translations = {
   unsavedCloseDiscardBtn: '放弃修改并关闭',
   liveHostShortSheets: '表格',
   liveHostShortDocs: '文档',
+  liveReadOnlyBadge: '只读打开',
+  liveInlineRetainedNotice: '；为防 #NAME?/#REF!，已安全保留 {n} 个未能完全内联的名称（{names}）',
+  liveProtectedSkippedNotice: '（跳过 {n} 个受保护单元格）',
 };
 
 const en: Translations = {
@@ -1101,6 +1107,9 @@ const en: Translations = {
   unsavedCloseDiscardBtn: 'Discard & Close',
   liveHostShortSheets: 'Sheets',
   liveHostShortDocs: 'Docs',
+  liveReadOnlyBadge: 'Read-Only',
+  liveInlineRetainedNotice: '; safely retained {n} name(s) with un-inlined/protected/INDIRECT consumers ({names})',
+  liveProtectedSkippedNotice: ' ({n} protected cell(s) skipped)',
 };
 
 export const dictionaries: Record<Locale, Translations> = { zh, en };

@@ -1,4 +1,3 @@
-#[cfg(windows)]
 mod com_util;
 mod com_worker;
 mod live_com;

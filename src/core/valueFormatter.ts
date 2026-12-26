@@ -30,6 +30,7 @@ export const DEFAULT_FORMATTER: ValueFormatterSpec = { kind: 'raw' };
 export interface CrossFillMappingItem {
   bookmarkName: string;
   sourceName: string;
+  sourceId?: string;
   sourceScope?: string;
   formatter: ValueFormatterSpec;
 }
@@ -60,6 +61,7 @@ export interface TargetBookmarkDescriptor {
   locationLabel: string;
   isTextEditable: boolean;
   isProtected?: boolean;
+  structureWarning?: string | null;
 }
 
 export type CrossFillRowStatus =
@@ -288,17 +290,28 @@ export function describeFormatter(spec: ValueFormatterSpec, locale: 'zh' | 'en' 
   return `${unit} · ${d}${locale === 'zh' ? '位小数' : 'dp'}${spec.suffix ? ` +${spec.suffix}` : ''}`;
 }
 
+export interface ManualCrossFillMapping {
+  sourceName: string | null;
+  sourceId?: string | null;
+  sourceScope?: string;
+  formatter: ValueFormatterSpec;
+}
+
 /**
  * Compute preview rows for Excel -> Word direct fill with full safety classification.
  */
 export function buildCrossFillPreview(
   bookmarks: TargetBookmarkDescriptor[],
   excelValues: ExcelNameValue[],
-  manualMappings: Map<string, { sourceName: string | null; formatter: ValueFormatterSpec }>,
+  manualMappings: Map<string, ManualCrossFillMapping>,
   options: CrossFillRecipeOptions = DEFAULT_RECIPE_OPTIONS,
 ): CrossFillPreviewRow[] {
+  const byId = new Map<string, ExcelNameValue>();
+  const byLowerNameAndScope = new Map<string, ExcelNameValue>();
   const byLowerName = new Map<string, ExcelNameValue>();
   for (const val of excelValues) {
+    byId.set(val.id.toLowerCase(), val);
+    byLowerNameAndScope.set(`${val.scopeName.toLowerCase()}::${val.name.toLowerCase()}`, val);
     const key = val.name.toLowerCase();
     // Prefer Workbook-scoped name over sheet-scoped name on auto-match collision
     const existing = byLowerName.get(key);
@@ -310,17 +323,33 @@ export function buildCrossFillPreview(
   return bookmarks.map((bm) => {
     const override = manualMappings.get(bm.name);
     let sourceName: string | null = null;
+    let sourceValue: ExcelNameValue | undefined;
     let formatter: ValueFormatterSpec = DEFAULT_FORMATTER;
 
     if (override) {
       sourceName = override.sourceName;
       formatter = override.formatter;
+      if (override.sourceId) {
+        sourceValue = byId.get(override.sourceId.toLowerCase());
+      }
+      if (!sourceValue && sourceName && override.sourceScope) {
+        sourceValue = byLowerNameAndScope.get(
+          `${override.sourceScope.toLowerCase()}::${sourceName.toLowerCase()}`,
+        );
+      }
+      if (!sourceValue && sourceName) {
+        sourceValue = byLowerName.get(sourceName.toLowerCase());
+      }
+      if (sourceValue) {
+        sourceName = sourceValue.name;
+      }
     } else if (options.autoMatchByName) {
       const autoHit = byLowerName.get(bm.name.toLowerCase());
-      if (autoHit) sourceName = autoHit.name;
+      if (autoHit) {
+        sourceName = autoHit.name;
+        sourceValue = autoHit;
+      }
     }
-
-    const sourceValue = sourceName ? byLowerName.get(sourceName.toLowerCase()) : undefined;
 
     if (!bm.isTextEditable) {
       return {
@@ -333,7 +362,9 @@ export function buildCrossFillPreview(
         formatter,
         formattedText: sourceValue ? formatExcelValue(sourceValue, formatter).text : '',
         status: 'blocked-readonly',
-        reason: 'Cross-structure bookmark is read-only offline (use Live Link)',
+        reason:
+          bm.structureWarning ??
+          'Cross-structure bookmark is read-only to protect document layout',
         defaultSelected: false,
       };
     }
@@ -463,6 +494,7 @@ export function parseCrossFillRecipe(rawJson: string): CrossFillRecipe {
       mappings.push({
         bookmarkName: m.bookmarkName.trim(),
         sourceName: m.sourceName.trim(),
+        sourceId: typeof m.sourceId === 'string' && m.sourceId.trim() ? m.sourceId.trim() : undefined,
         sourceScope: typeof m.sourceScope === 'string' ? m.sourceScope : undefined,
         formatter: fmtObj,
       });

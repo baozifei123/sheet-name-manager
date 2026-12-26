@@ -4,8 +4,61 @@
 //! `RPC_E_CALL_REJECTED` / `RPC_E_SERVERCALL_RETRYLATER` retry handling, leak-free ROT
 //! enumeration (`CoTaskMemFree`), and scoped DISPID caching.
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComErrorKind {
+    EditModeBusy,
+    ProtectedOrLocked,
+    Other,
+}
+
+pub const HR_RPC_E_CALL_REJECTED: u32 = 0x8001_0001;
+pub const HR_RPC_E_SERVERCALL_RETRYLATER: u32 = 0x8001_010A;
+pub const HR_EXCEL_PROTECTED_OR_LOCKED: u32 = 0x800A_03EC;
+pub const HR_WORD_CANNOT_EDIT_RANGE: u32 = 0x800A_1710;
+pub const HR_WORD_PROTECTED_COMMAND: u32 = 0x800A_11FD;
+
+/// Classify a Windows COM HRESULT / EXCEPINFO scode into actionable user-facing categories.
+pub fn classify_com_hresult(hresult: u32) -> ComErrorKind {
+    match hresult {
+        HR_RPC_E_CALL_REJECTED | HR_RPC_E_SERVERCALL_RETRYLATER => ComErrorKind::EditModeBusy,
+        HR_EXCEL_PROTECTED_OR_LOCKED | HR_WORD_CANNOT_EDIT_RANGE | HR_WORD_PROTECTED_COMMAND => {
+            ComErrorKind::ProtectedOrLocked
+        }
+        _ => ComErrorKind::Other,
+    }
+}
+
+/// Format a COM invocation error with actionable remediation hints for cell edit mode and
+/// worksheet/document protection locks.
+pub fn format_com_user_error(action: &str, hresult: u32, detail: Option<&str>) -> String {
+    match classify_com_hresult(hresult) {
+        ComErrorKind::EditModeBusy => format!(
+            "Excel/WPS 正处于单元格编辑状态或存在弹窗（{action} 被拒绝 0x{hresult:08X}），请先按 Esc 或 Enter 退出编辑后重试。"
+        ),
+        ComErrorKind::ProtectedOrLocked => {
+            if let Some(d) = detail {
+                format!(
+                    "目标单元格、工作表或文档受保护/锁定，无法执行 {action}：{d}（请先取消保护后重试）"
+                )
+            } else {
+                format!(
+                    "目标单元格、工作表或文档受保护/锁定，无法执行 {action}（0x{hresult:08X}）。请先取消保护后重试。"
+                )
+            }
+        }
+        ComErrorKind::Other => {
+            if let Some(d) = detail {
+                format!("COM Invoke({action}) failed: {d}")
+            } else {
+                format!("COM Invoke({action}) failed: 0x{hresult:08X}")
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
 mod imp {
+    use super::format_com_user_error;
     use std::collections::HashMap;
     use std::ffi::OsStr;
     use std::mem::ManuallyDrop;
@@ -31,6 +84,7 @@ mod imp {
 
     const LOCALE_USER_DEFAULT: u32 = 0x0400;
     const RETRY_DELAYS_MS: &[u64] = &[40, 80, 160, 320, 500];
+    const RESTORE_RETRY_DELAYS_MS: &[u64] = &[60, 120, 250, 400, 600, 800, 1000];
 
     pub struct ComGuard {
         should_uninit: bool,
@@ -100,8 +154,47 @@ mod imp {
                 let vt = self.0.Anonymous.Anonymous.vt;
                 if vt == VT_I4 {
                     Some(self.0.Anonymous.Anonymous.Anonymous.lVal)
+                } else if vt == VT_I2 {
+                    Some(self.0.Anonymous.Anonymous.Anonymous.iVal as i32)
                 } else if vt == VT_R8 {
-                    Some(self.0.Anonymous.Anonymous.Anonymous.dblVal as i32)
+                    let v = self.0.Anonymous.Anonymous.Anonymous.dblVal;
+                    if v.is_finite() && v >= (i32::MIN as f64) && v <= (i32::MAX as f64) {
+                        Some(v as i32)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+        }
+
+        pub fn as_f64(&self) -> Option<f64> {
+            unsafe {
+                let vt = self.0.Anonymous.Anonymous.vt;
+                if vt == VT_R8 {
+                    let v = self.0.Anonymous.Anonymous.Anonymous.dblVal;
+                    v.is_finite().then_some(v)
+                } else if vt == VT_R4 {
+                    let v = self.0.Anonymous.Anonymous.Anonymous.fltVal as f64;
+                    v.is_finite().then_some(v)
+                } else if vt == VT_I4 {
+                    Some(self.0.Anonymous.Anonymous.Anonymous.lVal as f64)
+                } else if vt == VT_I2 {
+                    Some(self.0.Anonymous.Anonymous.Anonymous.iVal as f64)
+                } else if vt == VT_CY {
+                    Some((self.0.Anonymous.Anonymous.Anonymous.cyVal.int64 as f64) / 10_000.0)
+                } else if vt == VT_BSTR {
+                    self.0
+                        .Anonymous
+                        .Anonymous
+                        .Anonymous
+                        .bstrVal
+                        .to_string()
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite())
                 } else {
                     None
                 }
@@ -341,12 +434,19 @@ mod imp {
                     std::thread::sleep(Duration::from_millis(RETRY_DELAYS_MS[attempt]));
                     attempt += 1;
                 }
-                Err(e) => return Err(format!("COM GetIDsOfNames({name}) failed: {e}")),
+                Err(e) => {
+                    let hr = e.code().0 as u32;
+                    return Err(format_com_user_error(
+                        name,
+                        hr,
+                        Some(&format!("GetIDsOfNames failed: {e}")),
+                    ));
+                }
             }
         }
     }
 
-    fn take_excepinfo_detail(excep: &mut EXCEPINFO) -> Option<String> {
+    fn take_excepinfo_detail(excep: &mut EXCEPINFO) -> (u32, Option<String>) {
         // Fill deferred exception info if provided by the COM server
         if let Some(fill) = excep.pfnDeferredFillIn {
             unsafe {
@@ -355,7 +455,7 @@ mod imp {
         }
         let source = excep.bstrSource.to_string();
         let desc = excep.bstrDescription.to_string();
-        let scode = excep.scode;
+        let scode = excep.scode as u32;
         unsafe {
             ManuallyDrop::drop(&mut excep.bstrSource);
             ManuallyDrop::drop(&mut excep.bstrDescription);
@@ -363,18 +463,16 @@ mod imp {
         }
         let desc_trimmed = desc.trim();
         let src_trimmed = source.trim();
-        if !desc_trimmed.is_empty() && !src_trimmed.is_empty() {
-            Some(format!(
-                "{src_trimmed}: {desc_trimmed} (0x{:08X})",
-                scode as u32
-            ))
+        let detail = if !desc_trimmed.is_empty() && !src_trimmed.is_empty() {
+            Some(format!("{src_trimmed}: {desc_trimmed} (0x{scode:08X})"))
         } else if !desc_trimmed.is_empty() {
-            Some(format!("{desc_trimmed} (0x{:08X})", scode as u32))
+            Some(format!("{desc_trimmed} (0x{scode:08X})"))
         } else if scode != 0 {
-            Some(format!("scode=0x{:08X}", scode as u32))
+            Some(format!("scode=0x{scode:08X}"))
         } else {
             None
-        }
+        };
+        (scode, detail)
     }
 
     pub fn invoke_dispid(
@@ -384,6 +482,18 @@ mod imp {
         flags: DISPATCH_FLAGS,
         args: &mut [SafeVariant],
         is_put: bool,
+    ) -> Result<SafeVariant, String> {
+        invoke_dispid_with_delays(disp, dispid, name, flags, args, is_put, RETRY_DELAYS_MS)
+    }
+
+    fn invoke_dispid_with_delays(
+        disp: &IDispatch,
+        dispid: i32,
+        name: &str,
+        flags: DISPATCH_FLAGS,
+        args: &mut [SafeVariant],
+        is_put: bool,
+        retry_delays_ms: &[u64],
     ) -> Result<SafeVariant, String> {
         let mut attempt = 0usize;
         loop {
@@ -433,19 +543,23 @@ mod imp {
                     let _ = take_excepinfo_detail(&mut excep);
                     return Ok(result);
                 }
-                Err(e) if is_retryable_com_busy(&e) && attempt < RETRY_DELAYS_MS.len() => {
+                Err(e) if is_retryable_com_busy(&e) && attempt < retry_delays_ms.len() => {
                     let _ = take_excepinfo_detail(&mut excep);
-                    std::thread::sleep(Duration::from_millis(RETRY_DELAYS_MS[attempt]));
+                    std::thread::sleep(Duration::from_millis(retry_delays_ms[attempt]));
                     attempt += 1;
                 }
                 Err(e) => {
-                    let detail = take_excepinfo_detail(&mut excep);
-                    if e.code() == DISP_E_EXCEPTION {
-                        if let Some(d) = detail {
-                            return Err(format!("COM Invoke({name}) failed: {d}"));
-                        }
-                    }
-                    return Err(format!("COM Invoke({name}) failed: {e}"));
+                    let (scode, detail) = take_excepinfo_detail(&mut excep);
+                    let effective_hr = if e.code() == DISP_E_EXCEPTION && scode != 0 {
+                        scode
+                    } else {
+                        e.code().0 as u32
+                    };
+                    return Err(format_com_user_error(
+                        name,
+                        effective_hr,
+                        detail.as_deref().or(Some(&e.to_string())),
+                    ));
                 }
             }
         }
@@ -491,6 +605,23 @@ mod imp {
     pub fn put_prop(disp: &IDispatch, name: &str, val: SafeVariant) -> Result<(), String> {
         let mut args = vec![val];
         let _ = invoke_raw(disp, name, DISPATCH_PROPERTYPUT, &mut args, true)?;
+        Ok(())
+    }
+
+    /// Extended retry budget specifically for RAII cleanup guards (`AppPerfGuard` / `WordScreenGuard`)
+    /// so Excel/Word are not left stuck in `Calculation = Manual` or `ScreenUpdating = false`.
+    pub fn put_prop_restore(disp: &IDispatch, name: &str, val: SafeVariant) -> Result<(), String> {
+        let dispid = get_dispid(disp, name)?;
+        let mut args = vec![val];
+        let _ = invoke_dispid_with_delays(
+            disp,
+            dispid,
+            name,
+            DISPATCH_PROPERTYPUT,
+            &mut args,
+            true,
+            RESTORE_RETRY_DELAYS_MS,
+        )?;
         Ok(())
     }
 
@@ -550,3 +681,45 @@ mod imp {
 
 #[cfg(windows)]
 pub use imp::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_edit_mode_and_protection_hresults() {
+        assert_eq!(
+            classify_com_hresult(HR_RPC_E_CALL_REJECTED),
+            ComErrorKind::EditModeBusy
+        );
+        assert_eq!(
+            classify_com_hresult(HR_RPC_E_SERVERCALL_RETRYLATER),
+            ComErrorKind::EditModeBusy
+        );
+        assert_eq!(
+            classify_com_hresult(HR_EXCEL_PROTECTED_OR_LOCKED),
+            ComErrorKind::ProtectedOrLocked
+        );
+        assert_eq!(
+            classify_com_hresult(HR_WORD_CANNOT_EDIT_RANGE),
+            ComErrorKind::ProtectedOrLocked
+        );
+        assert_eq!(
+            classify_com_hresult(HR_WORD_PROTECTED_COMMAND),
+            ComErrorKind::ProtectedOrLocked
+        );
+        assert_eq!(classify_com_hresult(0x8000_4005), ComErrorKind::Other);
+
+        let busy_msg = format_com_user_error("Formula2", HR_RPC_E_CALL_REJECTED, None);
+        assert!(busy_msg.contains("单元格编辑状态"));
+        assert!(busy_msg.contains("Esc"));
+
+        let prot_msg = format_com_user_error(
+            "Formula2",
+            HR_EXCEL_PROTECTED_OR_LOCKED,
+            Some("Protected sheet"),
+        );
+        assert!(prot_msg.contains("受保护/锁定"));
+        assert!(prot_msg.contains("Protected sheet"));
+    }
+}

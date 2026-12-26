@@ -293,4 +293,93 @@ describe('v2.3 Batch 2: Cross-Fill Preview Gate, Recipe Round-Trip & Audit Trail
     expect(md).toContain('底稿直填勾稽审计单');
     expect(md).toContain('TotalRevenue_Wan');
   });
+
+  it('disambiguates duplicate short names across scopes via sourceId/sourceScope and preserves live cross-structure lock', () => {
+    const excelValues = [
+      {
+        id: 'Revenue',
+        name: 'Revenue',
+        scopeName: 'Workbook',
+        refersTo: "'利润表'!$B$2",
+        kind: 'number' as const,
+        numericValue: 1000000,
+        rawText: '1000000',
+        displayText: '1,000,000.00',
+      },
+      {
+        id: "'母公司利润表'!Revenue",
+        name: 'Revenue',
+        scopeName: '母公司利润表',
+        refersTo: "'母公司利润表'!$B$2",
+        kind: 'number' as const,
+        numericValue: 2500000,
+        rawText: '2500000',
+        displayText: '2,500,000.00',
+      },
+    ];
+    const bookmarks: TargetBookmarkDescriptor[] = [
+      { name: 'ParentRevenue', currentText: '0', locationLabel: 'P.3', isTextEditable: true },
+      { name: 'ConsolRevenue', currentText: '0', locationLabel: 'P.2', isTextEditable: true },
+      {
+        name: 'WholeTableBm',
+        currentText: '表1',
+        locationLabel: 'P.4',
+        isTextEditable: false,
+        structureWarning: '跨结构书签（跨越多个表格单元格）',
+      },
+    ];
+
+    // Manual selection targeting sheet-scoped "'母公司利润表'!Revenue" must NOT collapse to Workbook Revenue
+    const manual = new Map([
+      [
+        'ParentRevenue',
+        {
+          sourceName: 'Revenue',
+          sourceId: "'母公司利润表'!Revenue",
+          sourceScope: '母公司利润表',
+          formatter: { kind: 'number' as const, scale: 10000, decimals: 2, suffix: '万元' },
+        },
+      ],
+      [
+        'ConsolRevenue',
+        {
+          sourceName: 'Revenue',
+          sourceScope: 'Workbook',
+          formatter: { kind: 'number' as const, scale: 10000, decimals: 2, suffix: '万元' },
+        },
+      ],
+    ]);
+
+    const rows = buildCrossFillPreview(bookmarks, excelValues, manual, DEFAULT_RECIPE_OPTIONS);
+    const parentRow = rows.find((r) => r.bookmarkName === 'ParentRevenue')!;
+    const consolRow = rows.find((r) => r.bookmarkName === 'ConsolRevenue')!;
+    const tableRow = rows.find((r) => r.bookmarkName === 'WholeTableBm')!;
+
+    expect(parentRow.sourceValue?.id).toBe("'母公司利润表'!Revenue");
+    expect(parentRow.formattedText).toBe('250.00万元');
+    expect(consolRow.sourceValue?.id).toBe('Revenue');
+    expect(consolRow.formattedText).toBe('100.00万元');
+    expect(tableRow.status).toBe('blocked-readonly');
+    expect(tableRow.reason).toContain('跨越多个表格单元格');
+
+    // Recipe round-trip preserves both sourceId and sourceScope
+    const recipeJson = serializeCrossFillRecipe({
+      schemaVersion: 1,
+      name: 'Scope Disambiguation',
+      updatedAt: '2026-12-26T00:00:00Z',
+      options: DEFAULT_RECIPE_OPTIONS,
+      mappings: [
+        {
+          bookmarkName: 'ParentRevenue',
+          sourceName: 'Revenue',
+          sourceId: "'母公司利润表'!Revenue",
+          sourceScope: '母公司利润表',
+          formatter: { kind: 'raw' },
+        },
+      ],
+    });
+    const parsed = parseCrossFillRecipe(recipeJson);
+    expect(parsed.mappings[0].sourceId).toBe("'母公司利润表'!Revenue");
+    expect(parsed.mappings[0].sourceScope).toBe('母公司利润表');
+  });
 });

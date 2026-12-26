@@ -57,6 +57,8 @@ export interface LiveReferenceScanResult {
 export interface LiveEditResult {
   updatedFormulas: number;
   skippedArrayFormulas: number;
+  skippedProtectedCells?: number;
+  failedFormulaCells?: number;
 }
 
 export interface LiveSelectionInfo {
@@ -69,6 +71,8 @@ export interface LiveInlineDeleteResult {
   deletedCount: number;
   updatedFormulas: number;
   skippedArrayFormulas: number;
+  skippedProtectedCells?: number;
+  retainedNames?: string[];
 }
 
 const SPREADSHEET_EXTS = ['xlsx', 'xlsm', 'xltx', 'xltm'];
@@ -566,6 +570,8 @@ export interface LiveWordBookmarkItem {
   isHidden: boolean;
   isProtected: boolean;
   isJunk: boolean;
+  isCrossStructure: boolean;
+  structureWarning?: string | null;
 }
 
 export interface LiveWordRefItem {
