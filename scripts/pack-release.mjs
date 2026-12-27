@@ -17,6 +17,7 @@
  *   --notes     Extract the current version section from CHANGELOG.md into release/NOTES.md
  *   --out-dir   Override output directory (default: release/)
  */
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,10 +33,39 @@ const root = path.resolve(import.meta.dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const version = pkg.version;
 
-const srcExe = path.join(root, 'src-tauri', 'target', 'release', 'sheet-name-manager.exe');
+function resolveCargoTargetDir() {
+  const candidates = [];
+  if (process.env.CARGO_TARGET_DIR) {
+    candidates.push(path.resolve(root, process.env.CARGO_TARGET_DIR));
+  }
+  try {
+    const raw = execFileSync(
+      'cargo',
+      ['metadata', '--manifest-path', path.join(root, 'src-tauri', 'Cargo.toml'), '--no-deps', '--format-version', '1'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    const meta = JSON.parse(raw);
+    if (meta && typeof meta.target_directory === 'string') {
+      candidates.push(meta.target_directory);
+    }
+  } catch {
+    // Fall back to default local target directory
+  }
+  candidates.push(path.join(root, 'src-tauri', 'target'));
+
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'release', 'sheet-name-manager.exe'))) {
+      return dir;
+    }
+  }
+  return candidates[0];
+}
+
+const cargoTargetDir = resolveCargoTargetDir();
+const srcExe = path.join(cargoTargetDir, 'release', 'sheet-name-manager.exe');
 if (!fs.existsSync(srcExe)) {
   console.error(`Missing compiled executable: ${srcExe}`);
-  console.error('Run "pnpm exec tauri build --no-bundle" first.');
+  console.error('Run "pnpm tauri:build" or "pnpm exec tauri build --no-bundle" first.');
   process.exit(1);
 }
 
@@ -103,12 +133,39 @@ const zipPath = path.join(releaseDir, zipName);
 fs.writeFileSync(zipPath, zipBytes);
 
 const zipSha256 = crypto.createHash('sha256').update(zipBytes).digest('hex');
-const outerShaContent = [
+
+// Archive NSIS Windows installer when present (local full `tauri build`)
+let installerOutPath = null;
+let installerName = null;
+let installerSha256 = null;
+let installerBytesLen = 0;
+if (!isCi) {
+  const nsisDir = path.join(cargoTargetDir, 'release', 'bundle', 'nsis');
+  if (fs.existsSync(nsisDir)) {
+    const nsisFiles = fs
+      .readdirSync(nsisDir)
+      .filter((f) => f.toLowerCase().endsWith('-setup.exe') && f.includes(version));
+    if (nsisFiles.length > 0) {
+      const srcInstaller = path.join(nsisDir, nsisFiles[0]);
+      const instBytes = fs.readFileSync(srcInstaller);
+      installerBytesLen = instBytes.length;
+      installerSha256 = crypto.createHash('sha256').update(instBytes).digest('hex');
+      installerName = `Office-WPS名称书签助手-v${version}-Windows安装版.exe`;
+      installerOutPath = path.join(releaseDir, installerName);
+      fs.writeFileSync(installerOutPath, instBytes);
+    }
+  }
+}
+
+const outerShaLines = [
   `${exeSha256}  ${outerExeName}`,
   `${zipSha256}  ${zipName}`,
-  '',
-].join('\r\n');
-fs.writeFileSync(path.join(releaseDir, shaFileName), outerShaContent, 'utf8');
+];
+if (installerSha256 && installerName) {
+  outerShaLines.push(`${installerSha256}  ${installerName}`);
+}
+outerShaLines.push('');
+fs.writeFileSync(path.join(releaseDir, shaFileName), outerShaLines.join('\r\n'), 'utf8');
 
 if (emitNotes) {
   const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
@@ -120,8 +177,16 @@ if (emitNotes) {
   fs.writeFileSync(path.join(releaseDir, 'NOTES.md'), `${notes}\n`, 'utf8');
 }
 
-console.log(`\n✔ Executable  : ${path.relative(root, versionedExePath)} (${(exeBytes.length / 1024 / 1024).toFixed(2)} MB)`);
+console.log(`\n✔ Target dir  : ${cargoTargetDir}`);
+console.log(`✔ Executable  : ${path.relative(root, versionedExePath)} (${(exeBytes.length / 1024 / 1024).toFixed(2)} MB)`);
 console.log(`✔ Portable ZIP: ${path.relative(root, zipPath)} (${(zipBytes.length / 1024 / 1024).toFixed(2)} MB)`);
+if (installerOutPath) {
+  console.log(`✔ Installer   : ${path.relative(root, installerOutPath)} (${(installerBytesLen / 1024 / 1024).toFixed(2)} MB)`);
+}
 console.log(`✔ SHA256SUMS  : ${path.relative(root, path.join(releaseDir, shaFileName))}`);
 console.log(`  EXE SHA256  : ${exeSha256}`);
-console.log(`  ZIP SHA256  : ${zipSha256}\n`);
+console.log(`  ZIP SHA256  : ${zipSha256}`);
+if (installerSha256) {
+  console.log(`  NSIS SHA256 : ${installerSha256}`);
+}
+console.log('');

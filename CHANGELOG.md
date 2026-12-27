@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-27
+
+### Changed
+
+- **桌面端视觉与双主题精修**：
+  - 统一精简顶栏与中性分段模式切换，主青色按钮唯一聚焦当前工作区主操作，窄窗（`1120×720`）下导航与表头零换行、零裁切。
+  - 重构底稿直填（`CrossFillWorkspace`）管线栏与 7 列弹性布局、批处理（`BatchWorkspace`）吸底主 CTA 与规则分组卡，以及全部弹窗（`BatchRenameModal`、`BookmarkEditModal`、`DocSmartCleanModal`、`SmartCleanModal`、`NameEditModal`、`ImportModal`）的固定头尾结构与字数/校验反馈。
+  - 修复暗色模式下引用反查高亮对比度与亮色代码块视觉割裂，补齐四大工作区统一底部状态栏与长文本截断悬浮提示。
+- **发布打包脚本增强**：`scripts/pack-release.mjs` 自动识别全局 Cargo `target-dir` 并在本地构建含 NSIS 安装包时自动归档至 `release/` 及校验文件。
+
+### Fixed
+
+- **COM 实时写入边界加固**：收紧 Excel/Word COM 写回边界并确保底稿直填作用域精确匹配。
+
 ## [2.3.0] - 2026-12-13
 
 ### Added
