@@ -9,6 +9,7 @@ interface ResizableInspectorProps {
   maxWidth?: number;
   storageKey?: string;
   header?: React.ReactNode;
+  footer?: React.ReactNode;
   collapseTitle: string;
   expandTitle: string;
   children: React.ReactNode;
@@ -22,6 +23,7 @@ export const ResizableInspector: React.FC<ResizableInspectorProps> = ({
   maxWidth = 480,
   storageKey = 'snm_inspector_width',
   header,
+  footer,
   collapseTitle,
   expandTitle,
   children,
@@ -115,7 +117,7 @@ export const ResizableInspector: React.FC<ResizableInspectorProps> = ({
 
   return (
     <aside
-      style={{ width }}
+      style={{ width, maxWidth: 'min(40vw, 480px)' }}
       className="relative shrink-0 border-l border-hairline bg-inset flex flex-col min-h-0"
     >
       {/* Left draggable resize handle */}
@@ -149,7 +151,13 @@ export const ResizableInspector: React.FC<ResizableInspectorProps> = ({
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">{children}</div>
+      <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3.5">{children}</div>
+
+      {footer && (
+        <div className="shrink-0 border-t border-hairline bg-surface p-3 space-y-2.5">
+          {footer}
+        </div>
+      )}
     </aside>
   );
 };

@@ -40,11 +40,11 @@ export function SortableTh<K extends string>({
     align === 'right' ? 'justify-end' : align === 'center' ? 'justify-center' : 'justify-start';
 
   return (
-    <th className={className}>
+    <th className={`whitespace-nowrap ${className}`}>
       <button
         type="button"
         onClick={() => onToggle(sortKey)}
-        className={`inline-flex items-center gap-1 w-full ${justify} hover:text-ink transition-colors cursor-pointer`}
+        className={`inline-flex items-center gap-1 w-full whitespace-nowrap ${justify} hover:text-ink transition-colors cursor-pointer`}
       >
         <span>{label}</span>
         {isActive ? (

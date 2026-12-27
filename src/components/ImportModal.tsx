@@ -74,14 +74,17 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
   return (
     <ModalShell onClose={onClose} ariaLabel={t.importTitle} maxWidthClass="max-w-2xl">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-hairline bg-subtle/60">
-        <h3 className="text-[13px] font-semibold text-ink">{t.importTitle}</h3>
-        <button type="button" onClick={onClose} className="aw-icon-btn" aria-label={t.close}>
+      <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-b border-hairline bg-subtle/60">
+        <div className="flex items-center gap-2 min-w-0">
+          <Upload className="h-4 w-4 text-accent-text shrink-0" />
+          <h3 className="text-[13px] font-semibold text-ink truncate">{t.importTitle}</h3>
+        </div>
+        <button type="button" onClick={onClose} className="aw-icon-btn shrink-0" aria-label={t.close}>
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      <div className="p-4 space-y-4 overflow-y-auto">
+      <div className="flex-1 min-h-0 p-4 space-y-4 overflow-y-auto">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <label className="aw-btn aw-btn-soft h-8 px-3.5 cursor-pointer">
             <Upload className="h-3.5 w-3.5" />
@@ -144,17 +147,29 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               maxHeightClass="max-h-64"
               className="border border-hairline rounded-lg bg-surface"
               getKey={(item, idx) => `${item.row.name}_${idx}`}
-              renderItem={(item) => (
-                <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs border-b border-border-subtle">
+              renderItem={(item, idx) => (
+                <div
+                  className={`flex items-center justify-between gap-3 px-3 py-2 text-xs ${
+                    idx < validated.length - 1 ? 'border-b border-border-subtle' : ''
+                  }`}
+                >
                   <div className="min-w-0 flex-1">
-                    <div className="font-mono font-medium text-ink truncate">
+                    <div className="font-mono font-medium text-ink truncate" title={item.row.name}>
                       {item.row.name}
                     </div>
-                    <div className="font-mono text-[11px] text-ink-muted truncate">
+                    <div
+                      className="font-mono text-[11px] text-ink-muted truncate"
+                      title={`=${item.row.refersTo}`}
+                    >
                       ={item.row.refersTo}
                     </div>
                   </div>
-                  <span className="text-[11px] text-ink-muted shrink-0">{item.row.scope}</span>
+                  <span
+                    className="aw-badge aw-badge-neutral shrink-0 max-w-[120px] truncate"
+                    title={item.row.scope}
+                  >
+                    {item.row.scope}
+                  </span>
                   {item.valid ? (
                     <CheckCircle2
                       className="h-4 w-4 shrink-0"

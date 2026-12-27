@@ -631,7 +631,7 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.docxSearchPlaceholder}
               title={regexInvalid ? t.invalidRegexHint : undefined}
-              className={`aw-input h-[28px] w-52 pl-8 pr-11 ${
+              className={`aw-input h-[28px] w-40 xl:w-52 pl-8 pr-11 ${
                 regexInvalid ? 'aw-input-danger' : ''
               }`}
             />
@@ -752,8 +752,8 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
       {/* Split Pane */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <div ref={tableScrollRef} className="flex-1 min-w-0 overflow-auto bg-surface">
-          <table className="w-full text-left border-collapse">
-            <thead className="sticky top-0 z-10 bg-subtle border-b border-hairline text-[11px] font-semibold text-ink-muted uppercase tracking-wider">
+          <table className="w-full min-w-[680px] text-left border-collapse">
+            <thead className="aw-table-head">
               <tr>
                 <th className="w-9 px-3 py-2">
                   <input
@@ -798,7 +798,7 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
                   align="right"
-                  className="px-3 py-2 w-16 text-right"
+                  className="px-3 py-2 w-20 text-right"
                 />
                 <SortableTh
                   label={t.colStatus}
@@ -837,7 +837,7 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
                         }}
                         className={`cursor-pointer transition-colors ${
                           isActive
-                            ? 'bg-active'
+                            ? 'aw-row-active'
                             : isChecked
                               ? 'bg-subtle/70'
                               : 'hover:bg-subtle/50'
@@ -858,13 +858,19 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
                             className="h-3.5 w-3.5 rounded"
                           />
                         </td>
-                        <td className="px-3 py-2 font-mono font-medium text-ink max-w-[180px] truncate">
+                        <td
+                          className="px-3 py-2 font-mono font-medium text-ink max-w-[180px] truncate"
+                          title={row.bm.name}
+                        >
                           {row.bm.name}
                         </td>
                         <td className="px-3 py-2 text-center tabular-nums text-ink-muted">
                           {row.bm.pageNumber ? `P.${row.bm.pageNumber}` : '-'}
                         </td>
-                        <td className="px-3 py-2 text-ink-secondary max-w-[240px] truncate">
+                        <td
+                          className="px-3 py-2 text-ink-secondary max-w-[240px] truncate"
+                          title={row.bm.textPreview || t.docxEmptyAnchor}
+                        >
                           {row.bm.textPreview || (
                             <span className="text-ink-faint italic">{t.docxEmptyAnchor}</span>
                           )}
@@ -1056,7 +1062,7 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
                       />
                     )}
                   </div>
-                  <pre className="rounded-md bg-code text-sky-200 p-2.5 text-[11px] whitespace-pre-wrap break-all max-h-40 overflow-auto select-text">
+                  <pre className="aw-code-block-doc p-2.5 whitespace-pre-wrap break-all max-h-40 overflow-auto select-text">
                     {activeRow.bm.fullText || t.docxEmptyAnchor}
                   </pre>
                 </div>
@@ -1096,15 +1102,7 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
                         </div>
                         <div className="font-mono text-[11px] text-ink-secondary bg-subtle rounded px-2 py-1 break-all">
                           <span>{before}</span>
-                          <mark
-                            className="rounded px-0.5 font-semibold"
-                            style={{
-                              backgroundColor: 'var(--status-warn-border)',
-                              color: '#101828',
-                            }}
-                          >
-                            {hit}
-                          </mark>
+                          <mark className="aw-mark">{hit}</mark>
                           <span>{after}</span>
                         </div>
                       </div>
@@ -1118,7 +1116,7 @@ export const LiveWordWorkspace: React.FC<LiveWordWorkspaceProps> = ({
       </div>
 
       {/* Slim Desktop Status Bar */}
-      <footer className="shrink-0 h-[26px] bg-subtle border-t border-hairline px-4 flex items-center justify-between gap-3 text-[11px] text-ink-muted select-none">
+      <footer className="aw-status-bar">
         <div className="flex items-center gap-1.5 min-w-0 truncate">
           <Info className="h-3 w-3 shrink-0 text-accent-text" />
           <span className="truncate">{t.liveWordSafetyHint}</span>

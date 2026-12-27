@@ -538,7 +538,10 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <h2 className="text-[13px] font-semibold text-ink truncate max-w-md">
+              <h2
+                className="text-[13px] font-semibold text-ink truncate max-w-[260px] xl:max-w-md"
+                title={analysis.fileName}
+              >
                 {analysis.fileName}
               </h2>
               <span className={getHealthBadgeClass(analysis.healthScore)}>
@@ -708,7 +711,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.docxSearchPlaceholder}
               title={regexInvalid ? t.invalidRegexHint : undefined}
-              className={`aw-input h-[28px] w-52 pl-8 pr-11 ${
+              className={`aw-input h-[28px] w-40 xl:w-52 pl-8 pr-11 ${
                 regexInvalid ? 'aw-input-danger' : ''
               }`}
             />
@@ -812,8 +815,8 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
       {/* Split Pane */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <div ref={tableScrollRef} className="flex-1 min-w-0 overflow-auto bg-surface">
-          <table className="w-full text-left border-collapse">
-            <thead className="sticky top-0 z-10 bg-subtle border-b border-hairline text-[11px] font-semibold text-ink-muted uppercase tracking-wider">
+          <table className="w-full min-w-[660px] text-left border-collapse">
+            <thead className="aw-table-head">
               <tr>
                 <th className="w-9 px-3 py-2">
                   <input
@@ -847,7 +850,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
                   align="right"
-                  className="px-3 py-2 w-16 text-right"
+                  className="px-3 py-2 w-20 text-right"
                 />
                 <SortableTh
                   label={t.colStatus}
@@ -887,7 +890,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
                         }}
                         className={`cursor-pointer transition-colors ${
                           isActive
-                            ? 'bg-active'
+                            ? 'aw-row-active'
                             : isChecked
                               ? 'bg-subtle/70'
                               : 'hover:bg-subtle/50'
@@ -911,7 +914,10 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
                             className="h-3.5 w-3.5 rounded"
                           />
                         </td>
-                        <td className="px-3 py-2 font-mono font-medium text-ink max-w-[190px] truncate">
+                        <td
+                          className="px-3 py-2 font-mono font-medium text-ink max-w-[190px] truncate"
+                          title={row.draft.name}
+                        >
                           <div className="flex items-center gap-1.5">
                             <Bookmark
                               className="h-3.5 w-3.5 shrink-0"
@@ -927,10 +933,16 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
                             )}
                           </div>
                         </td>
-                        <td className="px-3 py-2 text-ink-muted text-[11px] truncate max-w-[110px]">
+                        <td
+                          className="px-3 py-2 text-ink-muted text-[11px] truncate max-w-[110px]"
+                          title={row.original.partLabel}
+                        >
                           {row.original.partLabel}
                         </td>
-                        <td className="px-3 py-2 text-ink-secondary max-w-[260px] truncate">
+                        <td
+                          className="px-3 py-2 text-ink-secondary max-w-[260px] truncate"
+                          title={preview || t.docxEmptyAnchor}
+                        >
                           {preview || (
                             <span className="text-ink-faint italic">{t.docxEmptyAnchor}</span>
                           )}
@@ -1118,7 +1130,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
                       />
                     )}
                   </div>
-                  <pre className="rounded-md bg-code text-sky-200 p-2.5 text-[11px] whitespace-pre-wrap break-all max-h-40 overflow-auto select-text">
+                  <pre className="aw-code-block-doc p-2.5 whitespace-pre-wrap break-all max-h-40 overflow-auto select-text">
                     {activeRow.draft.text || t.docxEmptyAnchor}
                   </pre>
                 </div>
@@ -1168,15 +1180,7 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
                           </div>
                           <div className="font-mono text-[11px] text-ink-secondary bg-subtle rounded px-2 py-1 break-all">
                             <span>{before}</span>
-                            <mark
-                              className="rounded px-0.5 font-semibold"
-                              style={{
-                                backgroundColor: 'var(--status-warn-border)',
-                                color: '#101828',
-                              }}
-                            >
-                              {hit}
-                            </mark>
+                            <mark className="aw-mark">{hit}</mark>
                             <span>{after}</span>
                           </div>
                         </div>
@@ -1189,6 +1193,27 @@ export const SingleDocWorkspace: React.FC<SingleDocWorkspaceProps> = ({
           )}
         </ResizableInspector>
       </div>
+
+      {/* Consistent Desktop Status Bar */}
+      <footer className="aw-status-bar">
+        <div className="flex items-center gap-2 min-w-0 truncate">
+          <span className="truncate">{t.privacyNote}</span>
+          {diffStats.hasChanges && (
+            <span className="aw-badge aw-badge-warn tabular-nums shrink-0">
+              -{diffStats.removed} / ~{diffStats.renamed + diffStats.filled}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2.5 shrink-0 tabular-nums">
+          <span className="hidden sm:inline-flex items-center gap-1 text-[10.5px]">
+            <kbd className="aw-kbd">Ctrl+F</kbd>
+            <kbd className="aw-kbd">Ctrl+S</kbd>
+          </span>
+          <span>
+            {filteredRows.length} / {mergedRows.length}
+          </span>
+        </div>
+      </footer>
 
       {/* Edit & Value Fill Modal */}
       {editingDraft && (

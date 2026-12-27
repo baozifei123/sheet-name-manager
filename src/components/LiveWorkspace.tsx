@@ -941,7 +941,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.searchPlaceholder}
-              className={`aw-input h-[28px] w-52 pl-8 pr-11 ${
+              className={`aw-input h-[28px] w-40 xl:w-52 pl-8 pr-11 ${
                 regexInvalid ? 'aw-input-danger' : ''
               }`}
             />
@@ -1093,8 +1093,8 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       {/* Split Pane: Left Live Table + Collapsible & Resizable Live Reference Inspector */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <div ref={tableScrollRef} className="flex-1 min-w-0 overflow-auto bg-surface">
-          <table className="w-full text-left border-collapse">
-            <thead className="sticky top-0 z-10 bg-subtle border-b border-hairline text-[11px] font-semibold text-ink-muted uppercase tracking-wider">
+          <table className="w-full min-w-[680px] text-left border-collapse">
+            <thead className="aw-table-head">
               <tr>
                 <th className="w-9 px-3 py-2">
                   <input
@@ -1128,7 +1128,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
                   align="right"
-                  className="px-3 py-2 w-16 text-right"
+                  className="px-3 py-2 w-20 text-right"
                 />
                 <SortableTh
                   label={t.colStatus}
@@ -1164,7 +1164,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                         onClick={() => setActiveFullName(row.item.fullName)}
                         className={`cursor-pointer transition-colors ${
                           isActive
-                            ? 'bg-active'
+                            ? 'aw-row-active'
                             : isChecked
                               ? 'bg-subtle/70'
                               : 'hover:bg-subtle/50'
@@ -1190,13 +1190,22 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                             className="h-3.5 w-3.5 rounded"
                           />
                         </td>
-                        <td className="px-3 py-2 font-mono font-medium text-ink max-w-[190px] truncate">
+                        <td
+                          className="px-3 py-2 font-mono font-medium text-ink max-w-[190px] truncate"
+                          title={row.item.shortName}
+                        >
                           {row.item.shortName}
                         </td>
-                        <td className="px-3 py-2 text-ink-secondary truncate max-w-[110px]">
+                        <td
+                          className="px-3 py-2 text-ink-secondary truncate max-w-[110px]"
+                          title={row.scopeLabel}
+                        >
                           {row.scopeLabel}
                         </td>
-                        <td className="px-3 py-2 font-mono text-[11px] text-ink-muted max-w-[260px] truncate">
+                        <td
+                          className="px-3 py-2 font-mono text-[11px] text-ink-muted max-w-[260px] truncate"
+                          title={`=${row.item.refersTo}`}
+                        >
                           ={row.item.refersTo}
                         </td>
                         <td className="px-3 py-2 text-right tabular-nums">
@@ -1345,7 +1354,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                       onCopied={() => onToast(t.copiedToast, 'info')}
                     />
                   </div>
-                  <pre className="rounded-md bg-code text-teal-300 p-2.5 text-[11px] font-mono whitespace-pre-wrap break-all select-text">
+                  <pre className="aw-code-block p-2.5 whitespace-pre-wrap break-all select-text">
                     ={activeRow.item.refersTo}
                   </pre>
                 </div>
@@ -1429,15 +1438,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                           </div>
                           <div className="font-mono text-[11px] text-ink-secondary bg-subtle rounded px-2 py-1 break-all">
                             <span>{before}</span>
-                            <mark
-                              className="rounded px-0.5 font-semibold"
-                              style={{
-                                backgroundColor: 'var(--status-warn-border)',
-                                color: '#101828',
-                              }}
-                            >
-                              {hit}
-                            </mark>
+                            <mark className="aw-mark">{hit}</mark>
                             <span>{after}</span>
                           </div>
                         </div>
@@ -1452,7 +1453,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       </div>
 
       {/* Slim Desktop Status Bar (houses safety hint cleanly without top-toolbar bloat) */}
-      <footer className="shrink-0 h-[26px] bg-subtle border-t border-hairline px-4 flex items-center justify-between gap-3 text-[11px] text-ink-muted select-none">
+      <footer className="aw-status-bar">
         <div className="flex items-center gap-1.5 min-w-0 truncate">
           <Info className="h-3 w-3 shrink-0 text-accent-text" />
           <span className="truncate">{t.liveSafetyHint}</span>

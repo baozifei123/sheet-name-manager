@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { X, ArrowRight, AlertTriangle } from 'lucide-react';
+import { X, ArrowRight, AlertTriangle, Wand2 } from 'lucide-react';
 import {
   makeScopeKey,
   validateDefinedName,
@@ -31,7 +31,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
   const [valueText, setValueText] = useState('');
   const [useRegex, setUseRegex] = useState(false);
 
-  const previewRows = useMemo(() => {
+  const { previewRows, regexError } = useMemo(() => {
     const selectedIds = new Set(selectedDrafts.map((d) => d.id));
     const fixedKeys = new Set(
       allDrafts
@@ -40,23 +40,23 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
     );
 
     let regex: RegExp | null = null;
-    let regexError = false;
+    let hasRegexError = false;
     if (mode === 'replace' && useRegex && findText) {
       try {
         regex = new RegExp(findText, 'g');
       } catch {
-        regexError = true;
+        hasRegexError = true;
       }
     }
 
     const plannedKeys = new Set<string>(fixedKeys);
-    return selectedDrafts.map((d) => {
+    const rows = selectedDrafts.map((d) => {
       let nextName = d.name;
       if (mode === 'prefix') {
         nextName = `${valueText}${d.name}`;
       } else if (mode === 'suffix') {
         nextName = `${d.name}${valueText}`;
-      } else if (mode === 'replace' && findText && !regexError) {
+      } else if (mode === 'replace' && findText && !hasRegexError) {
         nextName = regex ? d.name.replace(regex, valueText) : d.name.split(findText).join(valueText);
       }
 
@@ -70,12 +70,15 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
         oldName: d.name,
         newName: nextName,
         changed: nextName !== d.name,
-        valid: validation.valid && !regexError,
+        valid: validation.valid && !hasRegexError,
       };
     });
+
+    return { previewRows: rows, regexError: hasRegexError };
   }, [selectedDrafts, allDrafts, mode, findText, valueText, useRegex]);
 
-  const hasInvalid = previewRows.some((r) => !r.valid);
+  const invalidCount = previewRows.filter((r) => !r.valid).length;
+  const hasInvalid = invalidCount > 0;
   const changedCount = previewRows.filter((r) => r.changed).length;
 
   const handleApply = () => {
@@ -93,16 +96,19 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
       ariaLabel={fmt(t.batchRenameTitle, { n: selectedDrafts.length })}
       maxWidthClass="max-w-2xl"
     >
-      <div className="flex items-center justify-between px-4 py-3 border-b border-hairline bg-subtle/60">
-        <h3 className="text-[13px] font-semibold text-ink">
-          {fmt(t.batchRenameTitle, { n: selectedDrafts.length })}
-        </h3>
-        <button type="button" onClick={onClose} className="aw-icon-btn" aria-label={t.close}>
+      <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-b border-hairline bg-subtle/60">
+        <div className="flex items-center gap-2 min-w-0">
+          <Wand2 className="h-4 w-4 text-accent-text shrink-0" />
+          <h3 className="text-[13px] font-semibold text-ink truncate">
+            {fmt(t.batchRenameTitle, { n: selectedDrafts.length })}
+          </h3>
+        </div>
+        <button type="button" onClick={onClose} className="aw-icon-btn shrink-0" aria-label={t.close}>
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      <div className="p-4 space-y-4 overflow-y-auto">
+      <div className="flex-1 min-h-0 p-4 space-y-3.5 overflow-y-auto">
         <div className="inline-flex rounded-lg border border-hairline p-0.5 bg-subtle">
           {(
             [
@@ -115,7 +121,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
               key={m}
               type="button"
               onClick={() => setMode(m)}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition cursor-pointer ${
+              className={`px-3 py-1 text-xs font-medium rounded-md transition cursor-pointer whitespace-nowrap ${
                 mode === m
                   ? 'bg-surface text-ink shadow-2xs border border-hairline'
                   : 'text-ink-muted hover:text-ink border border-transparent'
@@ -136,8 +142,15 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
                 type="text"
                 value={findText}
                 onChange={(e) => setFindText(e.target.value)}
-                className="aw-input w-full px-3 py-1.5 text-xs font-mono"
+                className={`aw-input w-full px-3 py-1.5 text-xs font-mono ${
+                  regexError ? 'aw-input-danger' : ''
+                }`}
               />
+              {regexError && (
+                <p className="mt-1 text-[11px]" style={{ color: 'var(--status-danger-text)' }}>
+                  {t.invalidRegexHint}
+                </p>
+              )}
             </div>
           )}
           <div className={mode === 'replace' ? '' : 'sm:col-span-2'}>
@@ -154,7 +167,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
         </div>
 
         {mode === 'replace' && (
-          <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer select-none">
             <input
               type="checkbox"
               checked={useRegex}
@@ -166,19 +179,41 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
         )}
 
         <div>
-          <div className="text-xs font-medium text-ink-secondary mb-2">{t.batchRenamePreview}</div>
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="text-xs font-semibold text-ink">{t.batchRenamePreview}</span>
+            <div className="flex items-center gap-1.5 tabular-nums">
+              {changedCount > 0 && (
+                <span className="aw-badge aw-badge-ok">
+                  {fmt(t.batchRenameChangedCount, { n: changedCount })}
+                </span>
+              )}
+              {invalidCount > 0 && (
+                <span className="aw-badge aw-badge-danger">
+                  <AlertTriangle className="h-2.5 w-2.5" />
+                  {fmt(t.batchRenameInvalidCount, { n: invalidCount })}
+                </span>
+              )}
+            </div>
+          </div>
           <VirtualPreviewList
             items={previewRows}
             estimateSize={36}
             maxHeightClass="max-h-60"
             className="border border-hairline rounded-lg bg-surface"
             getKey={(row) => row.id}
-            renderItem={(row) => (
-              <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs font-mono border-b border-border-subtle">
-                <span className="text-ink-muted truncate">{row.oldName}</span>
+            renderItem={(row, idx) => (
+              <div
+                className={`grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] items-center gap-2.5 px-3 py-2 text-xs font-mono ${
+                  idx < previewRows.length - 1 ? 'border-b border-border-subtle' : ''
+                }`}
+              >
+                <span className="text-ink-muted truncate" title={row.oldName}>
+                  {row.oldName}
+                </span>
                 <ArrowRight className="h-3.5 w-3.5 text-ink-faint shrink-0" />
                 <span
                   className="truncate font-medium"
+                  title={row.newName}
                   style={{
                     color: !row.valid
                       ? 'var(--status-danger-text)'
@@ -189,14 +224,13 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
                 >
                   {row.newName}
                 </span>
-                {!row.valid && (
-                  <span
-                    className="inline-flex items-center gap-1 text-[11px] font-sans shrink-0"
-                    style={{ color: 'var(--status-danger-text)' }}
-                  >
-                    <AlertTriangle className="h-3 w-3" />
+                {!row.valid ? (
+                  <span className="aw-badge aw-badge-danger font-sans shrink-0">
+                    <AlertTriangle className="h-2.5 w-2.5" />
                     {t.batchRenameInvalid}
                   </span>
+                ) : (
+                  <span className="w-0" />
                 )}
               </div>
             )}
@@ -204,7 +238,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center justify-end gap-2 px-4 py-2.5 border-t border-hairline bg-subtle/60">
+      <div className="shrink-0 flex items-center justify-end gap-2 px-4 py-2.5 border-t border-hairline bg-subtle/60">
         <button type="button" onClick={onClose} className="aw-btn">
           {t.cancel}
         </button>
@@ -217,6 +251,6 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
           {t.save} ({changedCount})
         </button>
       </div>
-      </ModalShell>
+    </ModalShell>
   );
 };

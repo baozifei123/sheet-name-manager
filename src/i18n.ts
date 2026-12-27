@@ -372,6 +372,12 @@ export interface Translations {
   liveReadOnlyBadge: string;
   liveInlineRetainedNotice: string;
   liveProtectedSkippedNotice: string;
+  ruleSectionTargets: string;
+  ruleSectionSafety: string;
+  batchSummaryStats: string;
+  crossFillStatusSummary: string;
+  batchRenameChangedCount: string;
+  batchRenameInvalidCount: string;
 }
 
 const zh: Translations = {
@@ -741,6 +747,12 @@ const zh: Translations = {
   liveReadOnlyBadge: '只读打开',
   liveInlineRetainedNotice: '；为防 #NAME?/#REF!，已安全保留 {n} 个未能完全内联的名称（{names}）',
   liveProtectedSkippedNotice: '（跳过 {n} 个受保护单元格）',
+  ruleSectionTargets: '清理目标',
+  ruleSectionSafety: '安全保护',
+  batchSummaryStats: '共 {files} 个文件 · {cleanFiles} 个待清理 · 预计移除 {items} 项',
+  crossFillStatusSummary: '共 {all} 项 · 待写入 {ready} · 已拦截 {blocked} · 已勾选 {selected}',
+  batchRenameChangedCount: '{n} 项变更',
+  batchRenameInvalidCount: '{n} 项冲突/非法',
 };
 
 const en: Translations = {
@@ -1110,6 +1122,12 @@ const en: Translations = {
   liveReadOnlyBadge: 'Read-Only',
   liveInlineRetainedNotice: '; safely retained {n} name(s) with un-inlined/protected/INDIRECT consumers ({names})',
   liveProtectedSkippedNotice: ' ({n} protected cell(s) skipped)',
+  ruleSectionTargets: 'Cleanup Targets',
+  ruleSectionSafety: 'Safety Protections',
+  batchSummaryStats: '{files} file(s) · {cleanFiles} to clean · -{items} item(s)',
+  crossFillStatusSummary: '{all} total · {ready} ready · {blocked} blocked · {selected} selected',
+  batchRenameChangedCount: '{n} changed',
+  batchRenameInvalidCount: '{n} invalid',
 };
 
 export const dictionaries: Record<Locale, Translations> = { zh, en };

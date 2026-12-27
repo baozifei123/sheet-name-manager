@@ -722,7 +722,10 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <h2 className="text-[13px] font-semibold text-ink truncate max-w-md">
+              <h2
+                className="text-[13px] font-semibold text-ink truncate max-w-[260px] xl:max-w-md"
+                title={analysis.fileName}
+              >
                 {analysis.fileName}
               </h2>
               <span className={getHealthBadgeClass(analysis.healthScore)}>
@@ -939,7 +942,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.searchPlaceholder}
               title={regexInvalid ? t.invalidRegexHint : undefined}
-              className={`aw-input h-[28px] w-52 pl-8 pr-11 ${
+              className={`aw-input h-[28px] w-40 xl:w-52 pl-8 pr-11 ${
                 regexInvalid ? 'aw-input-danger' : ''
               }`}
             />
@@ -1076,8 +1079,8 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left: Names Table */}
         <div ref={tableScrollRef} className="flex-1 min-w-0 overflow-auto bg-surface">
-          <table className="w-full text-left border-collapse">
-            <thead className="sticky top-0 z-10 bg-subtle border-b border-hairline text-[11px] font-semibold text-ink-muted uppercase tracking-wider">
+          <table className="w-full min-w-[660px] text-left border-collapse">
+            <thead className="aw-table-head">
               <tr>
                 <th className="w-9 px-3 py-2">
                   <input
@@ -1111,7 +1114,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                   sort={sort}
                   onToggle={(k) => setSort((prev) => nextSortState(prev, k))}
                   align="right"
-                  className="px-3 py-2 w-16 text-right"
+                  className="px-3 py-2 w-20 text-right"
                 />
                 <SortableTh
                   label={t.colStatus}
@@ -1150,7 +1153,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                         }}
                         className={`cursor-pointer transition-colors ${
                           isActive
-                            ? 'bg-active'
+                            ? 'aw-row-active'
                             : isChecked
                               ? 'bg-subtle/70'
                               : 'hover:bg-subtle/50'
@@ -1176,7 +1179,10 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                             className="h-3.5 w-3.5 rounded"
                           />
                         </td>
-                        <td className="px-3 py-2 font-mono font-medium text-ink max-w-[200px] truncate">
+                        <td
+                          className="px-3 py-2 font-mono font-medium text-ink max-w-[200px] truncate"
+                          title={row.draft.name}
+                        >
                           <div className="flex items-center gap-1.5">
                             <span className="truncate">{row.draft.name}</span>
                             {row.isModified && (
@@ -1188,10 +1194,16 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                             )}
                           </div>
                         </td>
-                        <td className="px-3 py-2 text-ink-secondary truncate max-w-[120px]">
+                        <td
+                          className="px-3 py-2 text-ink-secondary truncate max-w-[120px]"
+                          title={row.scopeName}
+                        >
                           {row.scopeName}
                         </td>
-                        <td className="px-3 py-2 font-mono text-[11px] text-ink-muted max-w-[280px] truncate">
+                        <td
+                          className="px-3 py-2 font-mono text-[11px] text-ink-muted max-w-[280px] truncate"
+                          title={`=${row.draft.refersTo}`}
+                        >
                           ={row.draft.refersTo}
                         </td>
                         <td className="px-3 py-2 text-right tabular-nums">
@@ -1395,7 +1407,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                       onCopied={() => onToast(t.copiedToast, 'info')}
                     />
                   </div>
-                  <pre className="rounded-md bg-code text-teal-300 p-2.5 text-[11px] font-mono whitespace-pre-wrap break-all select-text">
+                  <pre className="aw-code-block p-2.5 whitespace-pre-wrap break-all select-text">
                     ={activeRow.draft.refersTo}
                   </pre>
                 </div>
@@ -1519,15 +1531,7 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
                           )}
                           <div className="font-mono text-[11px] text-ink-secondary bg-subtle rounded px-2 py-1 break-all select-text">
                             <span>{before}</span>
-                            <mark
-                              className="rounded px-0.5 font-semibold"
-                              style={{
-                                backgroundColor: 'var(--status-warn-border)',
-                                color: '#101828',
-                              }}
-                            >
-                              {hit}
-                            </mark>
+                            <mark className="aw-mark">{hit}</mark>
                             <span>{after}</span>
                           </div>
                           {!ref.rewritable && (
@@ -1555,6 +1559,27 @@ export const SingleFileWorkspace: React.FC<SingleFileWorkspaceProps> = ({
           )}
         </ResizableInspector>
       </div>
+
+      {/* Consistent Desktop Status Bar */}
+      <footer className="aw-status-bar">
+        <div className="flex items-center gap-2 min-w-0 truncate">
+          <span className="truncate">{t.privacyNote}</span>
+          {diffStats.hasChanges && (
+            <span className="aw-badge aw-badge-warn tabular-nums shrink-0">
+              +{diffStats.added} / -{diffStats.removed} / ~{diffStats.modified}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2.5 shrink-0 tabular-nums">
+          <span className="hidden sm:inline-flex items-center gap-1 text-[10.5px]">
+            <kbd className="aw-kbd">Ctrl+F</kbd>
+            <kbd className="aw-kbd">Ctrl+S</kbd>
+          </span>
+          <span>
+            {filteredRows.length} / {mergedRows.length}
+          </span>
+        </div>
+      </footer>
 
       {/* Modals */}
       {editModal && (
