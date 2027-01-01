@@ -67,7 +67,7 @@
 ## 5. 权威文档与验证清单
 
 - **领域与决策**：`GLOSSARY.md`（Defined Name / Scope Shadowing / Inline Replacement / Protected Bookmark / Junk Bookmark / Cross-Structure Bookmark / Dangling Reference 等规范术语）；`docs/adr/0001`（为何外科 OOXML 而非整表库）、`0002`（双引擎而非 Office Add-in）、`0003`（DOCX 书签外科改写与跨结构安全）。
-- **计划与用户文档**：`docs/v2.2-plan.md`、`docs/v2.3-plan.md`（安全底座、底稿直填、`.snm-map.json` 配方契约与审计轨迹）、`docs/USER_GUIDE.md`、`docs/使用说明书.docx/.pdf`、`CHANGELOG.md`、`README.md`。
+- **计划与用户文档**：`docs/archive/v2.2-plan.md`、`docs/v2.3-plan.md`（安全底座、底稿直填、`.snm-map.json` 配方契约与审计轨迹）、`docs/USER_GUIDE.md`、`docs/使用说明书.docx/.pdf`、`CHANGELOG.md`、`README.md`。
 - **改动后验证**：
   1. 前端改动：`pnpm test && pnpm build`；纯函数/解析逻辑补 `tests/*.test.ts`（必要时同步 `tests/fixtures/` 黄金用例）。
   2. Rust 改动：`cargo fmt ... --check`、`cargo test ...`、`cargo clippy ... -- -D warnings`；涉及 `#[cfg(windows)]` 边界时确认非 Windows stub 可编译。
